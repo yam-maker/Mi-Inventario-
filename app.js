@@ -1,13 +1,17 @@
 'use strict';
 const KEY = 'miInventario.v1';
 const $ = id => document.getElementById(id);
+const ROLES = {admin: 'Administrador', cajero: 'Vendedor cajero', almacenero: 'Almacenero', fiscal: 'Fiscalizador'};
+const TABS = {admin: ['venta', 'inv', 'hist', 'aj'], cajero: ['venta', 'inv', 'hist', 'aj'], almacenero: ['inv', 'hist', 'aj'], fiscal: ['inv', 'hist', 'aj']};
 const empty = () => ({version: 1, rates: {CUP: null, EUR: null}, products: [], log: []});
 
 // El dinero se guarda en centavos (enteros) para evitar errores de decimales.
 const isInt = (n, min) => Number.isSafeInteger(n) && n >= min;
 const isRate = r => r === null || (Number.isFinite(r) && r > 0);
+const validUsers = u => u === undefined || (Array.isArray(u) && u.every(x => x && [x.id, x.name, x.salt, x.hash].every(v => typeof v === 'string') &&
+  Object.hasOwn(ROLES, x.role) && typeof x.active === 'boolean') && (!u.length || u.some(x => x.role === 'admin' && x.active)));
 function valid(d) {
-  return !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
+  return !!d && validUsers(d.users) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
     Array.isArray(d.products) && d.products.every(p => p && typeof p.id === 'string' &&
       typeof p.name === 'string' && isInt(p.price, 1) && isInt(p.stock, 0)) &&
     new Set(d.products.map(p => p.id)).size === d.products.length &&
@@ -27,21 +31,40 @@ function load() {
 }
 let db = load();
 let cart = [];
+let me = null; // sesión: hay que entrar cada vez que se abre la app
+const hasUsers = d => !!d.users && d.users.length > 0;
+const sameSession = d => !!me && (d.users || []).some(u => u.id === me.id && u.active && u.role === me.role && u.hash === me.hash);
+const can = (...roles) => !!me && roles.includes(me.role);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+async function hashPass(pass, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 200000}, key, 256));
+}
+async function makeUser(name, pass, role) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return {id: newId(), name, role, active: true, salt, hash: await hashPass(pass, salt)};
+}
 
 function say(text) { $('msg').textContent = text; $('msg').hidden = false; clearTimeout(say.t); say.t = setTimeout(() => $('msg').hidden = true, 5000); }
 
 // Aplica un cambio sobre una copia; solo se acepta si se pudo guardar.
-function commit(change, restoring) {
+function commit(change, restoring, roles = ['admin']) {
   if (broken && !restoring) { say('No se pueden leer los datos guardados. Restaura una copia en Ajustes.'); return false; }
   try {
     const next = restoring ? restoring : load();
     if (!restoring && broken) throw new Error('Datos ilegibles');
+    const current = restoring && !broken ? load() : next;
+    if (!broken && hasUsers(current)) {
+      if (!sameSession(current)) { logout(); throw new Error('Vuelve a iniciar sesión'); }
+      if (!roles.includes(me.role)) throw new Error('Tu rol no tiene permiso');
+    }
     if (change) change(next);
     localStorage.setItem(KEY, JSON.stringify(next));
     db = next; broken = false; render(); return true;
   } catch (e) { say('No se guardó: ' + e.message); return false; }
 }
-const record = (d, text, extra) => d.log.push({date: new Date().toISOString(), text, ...extra});
+const record = (d, text, extra) => d.log.push({date: new Date().toISOString(), text: me ? `${text} · Por: ${me.name}` : text, ...(me ? {by: me.id} : {}), ...extra});
 const money = (cents, cur) => (cents / 100).toFixed(2) + ' ' + cur;
 const find = (d, id) => { const p = d.products.find(x => x.id === id); if (!p) throw new Error('El producto no existe'); return p; };
 const rate = (d, cur) => cur === 'USD' ? 1 : d.rates[cur];
@@ -58,7 +81,7 @@ function render() {
   }
   $('list').replaceChildren(...db.products.map(p => card(el('b', p.name), el('div', money(p.price, 'USD')),
     el('div', `Existencia: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
-    button('Editar', c => editForm(c, p)))));
+    ...(can('admin') ? [button('Editar', c => editForm(c, p))] : []))));
   if (!db.products.length) $('list').append(el('p', 'Aún no hay productos. Añade el primero arriba.', 'muted'));
   $('cart').replaceChildren(...cart.map((i, n) => {
     const b = el('button', 'Quitar', 'alt'); b.type = 'button'; b.onclick = () => { cart.splice(n, 1); render(); };
@@ -66,14 +89,20 @@ function render() {
   }));
   const cur = $('cur').value, r = rate(db, cur);
   $('total').textContent = r ? 'Total: ' + money(Math.round(totalUSD() * r), cur) : `Falta la tasa de ${cur} (en Ajustes)`;
-  $('log').replaceChildren(...db.log.map((e, n) => ({e, n})).slice(-100).reverse().map(({e, n}) => {
+  $('log').replaceChildren(...db.log.map((e, n) => ({e, n})).filter(({e}) => can('admin', 'fiscal') || (!!me && e.by === me.id)).slice(-100).reverse().map(({e, n}) => {
     const c = card(el('div', new Date(e.date).toLocaleString('es'), 'muted'), el('div', e.text));
     if (e.sale) {
       if (isVoided(db, n)) c.append(el('div', 'ANULADA', 'low'));
-      else c.append(button('Anular venta', box => voidForm(box, n, e.date)));
+      else {
+        const req = db.log.find(x => x.request && x.request.ref === n);
+        if (req) c.append(el('div', 'Anulación solicitada: ' + req.request.reason, 'low'));
+        if (can('admin')) c.append(button('Anular venta', box => voidForm(box, n, e.date)));
+        else if (can('cajero') && !req) c.append(button('Pedir anulación', box => requestForm(box, n, e.date)));
+      }
     }
     return c;
   }));
+  renderAccess();
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
 }
 
@@ -134,6 +163,60 @@ function voidForm(box, n, date) {
   });
 }
 
+function requestForm(box, n, date) {
+  inlineForm(box, [['Motivo de la solicitud', {maxLength: 120}]], 'Enviar solicitud', ([reason]) => {
+    if (!reason) return say('Escribe el motivo.');
+    if (commit(d => {
+      const e = d.log[n];
+      if (!e || !e.sale || e.date !== date || e.by !== me.id) throw new Error('No se encontró tu venta');
+      if (isVoided(d, n) || d.log.some(x => x.request && x.request.ref === n)) throw new Error('Ya fue solicitada o anulada');
+      record(d, `Solicitud de anulación de la venta del ${new Date(date).toLocaleString('es')}. Motivo: ${reason}`, {request: {ref: n, reason}});
+    }, null, ['cajero'])) say('Solicitud guardada. El administrador debe revisarla.');
+  });
+}
+
+function show(tab) {
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
+  document.querySelectorAll('nav button').forEach(x => x.dataset.t === tab ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
+  scrollTo(0, 0);
+}
+function logout() {
+  me = null; cart = [];
+  document.querySelectorAll('main form').forEach(f => f.reset());
+  document.querySelectorAll('.card > form').forEach(f => f.remove());
+  render(); show('login');
+}
+function renderAccess() {
+  const setup = !hasUsers(db);
+  $('lTitle').textContent = setup ? 'Crea el administrador' : 'Entrar';
+  $('lHelp').textContent = setup ? 'Usa al menos 6 caracteres y guarda bien la contraseña: no hay forma de recuperarla desde la app.' : '';
+  $('lBtn').textContent = setup ? 'Crear y entrar' : 'Entrar';
+  $('lRepeatBox').hidden = !setup; $('rescue').hidden = !broken;
+  document.querySelector('nav').style.display = me ? '' : 'none';
+  document.querySelectorAll('nav button').forEach(b => b.hidden = !me || !TABS[me.role].includes(b.dataset.t));
+  $('fProd').hidden = !can('admin'); $('fMove').hidden = !can('admin', 'almacenero');
+  $('mType').options[1].hidden = $('mType').options[1].disabled = !can('admin');
+  if (!can('admin')) $('mType').value = '1';
+  $('fObs').hidden = !can('fiscal'); $('adminBox').hidden = !can('admin');
+  $('who').textContent = me ? `${me.name} · ${ROLES[me.role]}` : '';
+  if (!me) for (const id of ['list', 'log', 'users', 'cart']) $(id).replaceChildren();
+  $('users').replaceChildren(...(can('admin') ? db.users : []).map(u => {
+    const c = card(el('b', u.name), el('div', `${ROLES[u.role]}${u.active ? '' : ' · desactivado'}`, 'muted'));
+    if (u.id !== me.id) c.append(
+      button(u.active ? 'Desactivar' : 'Activar', () => changeUser(u.id, x => x.active = !u.active, u.active ? 'desactivado' : 'activado')),
+      ' ', button('Nueva contraseña', box => inlineForm(box, [['Contraseña nueva (mínimo 6)', {type: 'password', minLength: 6}]], 'Guardar', async () => {
+        const pass = box.querySelector('input').value;
+        if (pass.length < 6) return say('Mínimo 6 caracteres.');
+        const fresh = await makeUser(u.name, pass, u.role);
+        changeUser(u.id, x => { x.salt = fresh.salt; x.hash = fresh.hash; }, 'contraseña cambiada');
+      })));
+    return c;
+  }));
+}
+function changeUser(id, change, what) {
+  if (commit(d => { const u = d.users.find(x => x.id === id); if (!u || u.id === me.id) throw new Error('No permitido'); change(u); record(d, `Usuario ${u.name}: ${what}`); })) say('Usuario actualizado.');
+}
+
 function onSubmit(id, fn) { $(id).onsubmit = e => { e.preventDefault(); fn(); }; }
 
 onSubmit('fProd', () => {
@@ -141,7 +224,7 @@ onSubmit('fProd', () => {
   if (!name || !isInt(price, 1) || !isInt(stock, 0)) return say('Revisa los datos del producto.');
   if (commit(d => {
     if (d.products.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
-    d.products.push({id: Date.now().toString(36) + Math.random().toString(36).slice(2), name, price, stock});
+    d.products.push({id: newId(), name, price, stock});
     record(d, `Producto creado: ${name}, ${money(price, 'USD')}, existencia ${stock}`);
   })) { $('fProd').reset(); say('Producto guardado.'); }
 });
@@ -152,8 +235,9 @@ onSubmit('fMove', () => {
   if (commit(d => {
     const p = find(d, id), stock = p.stock + sign * qty;
     if (!isInt(stock, 0)) throw new Error('No hay existencia suficiente');
+    if (me.role === 'almacenero' && sign !== 1) throw new Error('Tu rol solo registra entradas');
     p.stock = stock; record(d, `${sign > 0 ? 'Entrada' : 'Salida'}: ${qty} × ${p.name}. Motivo: ${note}`);
-  })) { $('fMove').reset(); say('Movimiento registrado.'); }
+  }, null, ['admin', 'almacenero'])) { $('fMove').reset(); say('Movimiento registrado.'); }
 });
 
 onSubmit('fCart', () => {
@@ -180,7 +264,7 @@ $('sell').onclick = () => {
     const total = Math.round(totalUSD() * shown);
     record(d, `Venta: ${cart.map(i => `${i.qty} × ${i.name}`).join(', ')}. Cobrado ${money(total, cur)} (tasa ${shown} por USD)`,
       {sale: {items: cart.map(i => ({...i})), currency: cur, rate: shown, total}});
-  });
+  }, null, ['admin', 'cajero']);
   if (ok) { cart = []; render(); say('Venta registrada.'); }
 };
 $('cur').onchange = render;
@@ -193,26 +277,72 @@ onSubmit('fRate', () => {
 
 $('exp').onclick = () => {
   if (broken) return say('No se pueden leer los datos guardados.');
+  if (!can('admin') || !sameSession(load())) return logout();
   const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(load())], {type: 'application/json'}));
   a.download = 'copia-inventario-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json';
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-$('imp').onchange = async () => {
-  const file = $('imp').files[0]; if (!file) return;
+$('imp').onchange = $('imp2').onchange = async event => {
+  const input = event.target, file = input.files[0]; if (!file) return;
   try {
     const data = JSON.parse(await file.text());
     if (!valid(data)) throw new Error();
-    if (confirm('Esto reemplazará TODOS los datos actuales. ¿Continuar?') && commit(null, data)) { cart = []; render(); say('Copia restaurada.'); }
+    if (confirm('Esto reemplazará TODOS los datos actuales. ¿Continuar?') && commit(null, data)) { logout(); say('Copia restaurada. Entra con un usuario de esa copia.'); }
   } catch (e) { say('El archivo no es una copia válida.'); }
-  $('imp').value = '';
+  input.value = '';
 };
 
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.t));
-  document.querySelectorAll('nav button').forEach(x => x === b ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
-  scrollTo(0, 0);
+  db = load(); if (!sameSession(db)) return logout();
+  if (TABS[me.role].includes(b.dataset.t)) show(b.dataset.t);
 });
-addEventListener('storage', () => { broken = false; db = load(); render(); });
+
+$('uRole').replaceChildren(...Object.entries(ROLES).map(([v, t]) => { const o = el('option', t); o.value = v; return o; }));
+$('uRole').value = 'cajero';
+let busy = false;
+onSubmit('fLogin', async () => {
+  if (busy) return;
+  const name = $('lUser').value.trim(), pass = $('lPass').value, d = load();
+  if (broken) return say('Restaura una copia válida.');
+  busy = true;
+  try {
+    if (!hasUsers(d)) {
+      if (!name || pass.length < 6) return say('Escribe un usuario y una contraseña de 6 caracteres o más.');
+      if (pass !== $('lPass2').value) return say('Las contraseñas no coinciden.');
+      const u = await makeUser(name, pass, 'admin');
+      if (!commit(x => { if (hasUsers(x)) throw new Error('Ya hay un administrador'); x.users = [u]; record(x, `Administrador creado: ${name}`); })) return;
+      me = {...u};
+    } else {
+      const u = d.users.find(x => x.name.toLowerCase() === name.toLowerCase() && x.active);
+      if (!u || await hashPass(pass, u.salt) !== u.hash) return say('Usuario o contraseña incorrectos.');
+      me = {...u}; db = d;
+    }
+    $('fLogin').reset(); $('msg').hidden = true; render(); show(TABS[me.role][0]);
+  } catch (e) { say('No se pudo entrar: ' + e.message); }
+  finally { busy = false; }
+});
+$('logout').onclick = logout;
+
+onSubmit('fUser', async () => {
+  const name = $('uName').value.trim(), pass = $('uPass').value, role = $('uRole').value;
+  if (!can('admin') || busy) return;
+  if (!name || pass.length < 6) return say('Escribe un usuario y una contraseña de 6 caracteres o más.');
+  busy = true;
+  try {
+    const u = await makeUser(name, pass, role);
+    if (commit(d => {
+      if (d.users.some(x => x.name.toLowerCase() === name.toLowerCase())) throw new Error('Ese usuario ya existe');
+      d.users.push(u); record(d, `Usuario creado: ${name} (${ROLES[role]})`);
+    })) { $('fUser').reset(); $('uRole').value = 'cajero'; say('Usuario creado.'); }
+  } catch (e) { say('No se pudo crear: ' + e.message); }
+  finally { busy = false; }
+});
+
+onSubmit('fObs', () => {
+  const text = $('obs').value.trim(); if (!text) return;
+  if (commit(d => record(d, 'Observación: ' + text), null, ['fiscal'])) { $('fObs').reset(); say('Observación registrada.'); }
+});
+addEventListener('storage', () => { broken = false; db = load(); if (me && !sameSession(db)) logout(); else render(); });
 render();
 if (broken) say('No se pueden leer los datos guardados. No se han borrado.');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => say('No se pudo activar el modo sin conexión.'));

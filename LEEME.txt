@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 2 (de prueba): edición de productos y anulación de ventas
+MI INVENTARIO - versión 3 (de prueba): usuarios, contraseñas y roles en un solo dispositivo
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -15,6 +15,6 @@ DATOS
 - La copia no está cifrada.
 
 TODAVÍA NO INCLUYE
-Usuarios, contraseñas, roles, turnos, pantallas de almacén y fiscalizador,
+Permisos configurables, turnos, pantallas de almacén y fiscalizador,
 envíos, sincronización, pagos combinados, vuelto, cierre del día,
 ni borrado de productos.
