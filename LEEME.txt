@@ -1,0 +1,20 @@
+MI INVENTARIO - primera versión (de prueba)
+
+Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
+Deben estar juntos, en la misma carpeta.
+
+PARA USARLA EN EL MÓVIL
+Hay que publicar esos archivos en un alojamiento web con https.
+Luego abre la dirección con internet una vez, recarga, y usa en el menú del navegador
+"Instalar aplicación" o "Añadir a pantalla de inicio" (en iPhone: Safari > Compartir).
+Prueba en modo avión antes de confiar en el uso sin conexión.
+
+DATOS
+- Se guardan solo en el navegador de ese dispositivo. No se comparten con otros.
+- Borrar los datos del navegador puede borrar el inventario. Descarga copias a menudo.
+- La copia no está cifrada.
+
+TODAVÍA NO INCLUYE
+Usuarios, contraseñas, roles, turnos, pantallas de almacén y fiscalizador,
+envíos, sincronización, pagos combinados, vuelto, cierre del día,
+anulaciones, ni edición de productos y precios.
