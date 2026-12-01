@@ -2,7 +2,7 @@
 const KEY = 'miInventario.v1';
 const $ = id => document.getElementById(id);
 const ROLES = {admin: 'Administrador', cajero: 'Vendedor cajero', almacenero: 'Almacenero', fiscal: 'Fiscalizador'};
-const TABS = {admin: ['venta', 'turnos', 'inv', 'hist', 'aj'], cajero: ['venta', 'turnos', 'inv', 'hist', 'aj'], almacenero: ['inv', 'hist', 'aj'], fiscal: ['turnos', 'inv', 'hist', 'aj']};
+const TABS = {admin: ['venta', 'turnos', 'cierre', 'inv', 'hist', 'aj'], cajero: ['venta', 'turnos', 'inv', 'hist', 'aj'], almacenero: ['inv', 'hist', 'aj'], fiscal: ['turnos', 'cierre', 'inv', 'hist', 'aj']};
 const empty = () => ({version: 1, rates: {CUP: null, EUR: null}, products: [], log: []});
 
 // El dinero se guarda en centavos (enteros) para evitar errores de decimales.
@@ -20,8 +20,16 @@ const validShifts = s => s === undefined || (Array.isArray(s) && s.every(x => x 
     Array.isArray(x.handover.stock) && x.handover.stock.every(i => i && str(i.name) && Number.isSafeInteger(i.counted) && Number.isSafeInteger(i.system)))) &&
   (!x.received || (!!x.handover && validCash(x.received.counted) && str(x.received.byName) && str(x.received.by) && str(x.received.date)))) &&
   s.filter(x => x.status !== 'closed').length <= 1);
+const validReport = r => !!r && [r.count, r.voided, r.usd, r.voids].every(Number.isSafeInteger) &&
+  ['cash', 'change'].every(k => !!r[k] && CUR.every(c => Number.isSafeInteger(r[k][c]))) &&
+  Array.isArray(r.units) && r.units.every(u => u && str(u.name) && Number.isSafeInteger(u.qty)) &&
+  Array.isArray(r.sellers) && r.sellers.every(s => s && str(s.name) && Number.isSafeInteger(s.count) && Number.isSafeInteger(s.usd)) &&
+  Array.isArray(r.shifts) && r.shifts.every(str) &&
+  (r.stock === undefined || (Array.isArray(r.stock) && r.stock.every(s => s && str(s.name) && Number.isSafeInteger(s.stock))));
+const validClosings = c => c === undefined || (Array.isArray(c) && c.every(x => x && ['id', 'day', 'at', 'byName'].every(k => str(x[k])) &&
+  /^\d{4}-\d{2}-\d{2}$/.test(x.day) && validReport(x.report)) && new Set(c.map(x => x.day)).size === c.length);
 function valid(d) {
-  return !!d && validUsers(d.users) && validShifts(d.shifts) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
+  return !!d && validUsers(d.users) && validShifts(d.shifts) && validClosings(d.closings) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
     Array.isArray(d.products) && d.products.every(p => p && typeof p.id === 'string' &&
       typeof p.name === 'string' && isInt(p.price, 1) && isInt(p.stock, 0)) &&
     new Set(d.products.map(p => p.id)).size === d.products.length &&
@@ -97,8 +105,7 @@ function render() {
     const b = el('button', 'Quitar', 'alt'); b.type = 'button'; b.onclick = () => { cart.splice(n, 1); render(); };
     const row = el('div', undefined, 'row'); row.append(el('span', `${i.qty} × ${i.name} = ${money(i.price * i.qty, 'USD')}`), b); return card(row);
   }));
-  const cur = $('cur').value, r = rate(db, cur);
-  $('total').textContent = r ? 'Total: ' + money(Math.round(totalUSD() * r), cur) : `Falta la tasa de ${cur} (en Ajustes)`;
+  renderPay();
   $('log').replaceChildren(...db.log.map((e, n) => ({e, n})).filter(({e}) => can('admin', 'fiscal') || (!!me && e.by === me.id)).slice(-100).reverse().map(({e, n}) => {
     const c = card(el('div', new Date(e.date).toLocaleString('es'), 'muted'), el('div', e.text));
     if (e.sale) {
@@ -114,6 +121,7 @@ function render() {
   }));
   renderAccess();
   renderShifts();
+  renderCierre();
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
 }
 
@@ -195,6 +203,7 @@ function show(tab) {
 }
 function logout() {
   me = null; cart = [];
+  for (const c of CUR) $('pay' + c).value = '';
   document.querySelectorAll('main form').forEach(f => f.reset());
   document.querySelectorAll('.card > form').forEach(f => f.remove());
   render(); show('login');
@@ -236,7 +245,17 @@ const activeShift = d => shifts(d).find(s => s.status !== 'closed');
 const myOpen = d => (me ? shifts(d).find(s => s.status === 'open' && s.seller === me.id) : undefined);
 const voidedSet = d => new Set(d.log.filter(e => e.void).map(e => e.void.ref));
 const shiftSales = (d, s) => { const v = voidedSet(d); return d.log.filter((e, n) => e.sale && e.sale.shift === s.id && !v.has(n)); };
-function expectedCash(d, s) { const t = {...s.opening}; for (const e of shiftSales(d, s)) t[e.sale.currency] += e.sale.total; return t; }
+// Movimiento de efectivo de una venta por moneda (cobrado menos vuelto). Las ventas antiguas se cobraron en una sola moneda.
+function saleCash(e) {
+  const m = {USD: 0, CUP: 0, EUR: 0}, s = e.sale;
+  if (Array.isArray(s.payments)) {
+    for (const p of s.payments) if (p && CUR.includes(p.currency) && Number.isSafeInteger(p.amount)) m[p.currency] += p.amount;
+    if (s.change && CUR.includes(s.change.currency) && Number.isSafeInteger(s.change.amount)) m[s.change.currency] -= s.change.amount;
+  } else if (CUR.includes(s.currency) && Number.isSafeInteger(s.total)) m[s.currency] += s.total;
+  return m;
+}
+const saleUSD = s => (Array.isArray(s.payments) ? s.total : Math.round(s.total / (s.rate || 1)));
+function expectedCash(d, s) { const t = {...s.opening}; for (const e of shiftSales(d, s)) { const m = saleCash(e); for (const c of CUR) t[c] += m[c]; } return t; }
 const cashText = o => CUR.map(c => money(o[c], c)).join(' · ');
 const diffCash = (a, b) => Object.fromEntries(CUR.map(c => [c, a[c] - b[c]]));
 const signed = (v, c) => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v), c);
@@ -350,6 +369,77 @@ function renderShifts() {
     }));
 }
 
+// ---------- Cierre del día ----------
+const localDay = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function dayReport(d, day) {
+  const v = voidedSet(d), names = Object.fromEntries((d.users || []).map(u => [u.id, u.name]));
+  const r = {count: 0, voided: 0, usd: 0, cash: {USD: 0, CUP: 0, EUR: 0}, change: {USD: 0, CUP: 0, EUR: 0}, units: [], sellers: [], voids: 0, shifts: [],
+    stock: d.products.map(p => ({name: p.name, stock: p.stock}))};
+  const units = new Map(), sellers = new Map();
+  d.log.forEach((e, n) => {
+    if (localDay(e.date) !== day) return;
+    if (e.void) r.voids++;
+    if (!e.sale) return;
+    if (v.has(n)) { r.voided++; return; }
+    r.count++;
+    const usd = saleUSD(e.sale); r.usd += usd;
+    const m = saleCash(e); for (const c of CUR) r.cash[c] += m[c];
+    if (e.sale.change && CUR.includes(e.sale.change.currency) && Number.isSafeInteger(e.sale.change.amount)) r.change[e.sale.change.currency] += e.sale.change.amount;
+    for (const i of Array.isArray(e.sale.items) ? e.sale.items : []) if (i && Number.isSafeInteger(i.qty)) units.set(String(i.name), (units.get(String(i.name)) || 0) + i.qty);
+    const who = names[e.by] || 'Sin usuario', w = sellers.get(who) || {name: who, count: 0, usd: 0};
+    w.count++; w.usd += usd; sellers.set(who, w);
+  });
+  r.units = [...units].map(([name, qty]) => ({name, qty})).sort((a, b) => b.qty - a.qty);
+  r.sellers = [...sellers.values()].sort((a, b) => b.usd - a.usd);
+  for (const s of shifts(d)) if (s.handover && localDay(s.handover.date) === day)
+    r.shifts.push(`${s.name}: efectivo ${diffText(diffCash(s.handover.counted, s.handover.expected))} · mercancía ${stockDiffText(s.handover.stock)}`);
+  return r;
+}
+const reportLines = (r, withStock) => [
+  `Ventas: ${r.count}${r.voided ? ` (anuladas: ${r.voided})` : ''}`,
+  `Total vendido (equivalente en USD): ${money(r.usd, 'USD')}`,
+  `Efectivo neto recibido: ${cashText(r.cash)}`,
+  `Vuelto entregado: ${cashText(r.change)}`,
+  `Anulaciones hechas este día: ${r.voids}`,
+  ...(r.units.length ? ['Unidades vendidas:', ...r.units.map(u => `  ${u.name}: ${u.qty}`)] : []),
+  ...(r.sellers.length ? ['Por vendedor:', ...r.sellers.map(s => `  ${s.name}: ${s.count} ventas, ${money(s.usd, 'USD')}`)] : []),
+  ...(r.shifts.length ? ['Entregas de turno:', ...r.shifts.map(t => '  ' + t)] : []),
+  ...(withStock && r.stock ? ['Existencias al guardar el cierre:', ...r.stock.map(s => `  ${s.name}: ${s.stock}`)] : [])
+];
+const lineEl = t => { const e = el('div', t); e.style.whiteSpace = 'pre-wrap'; return e; };
+function saveText(name, text) {
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([text], {type: 'text/plain'})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function saveClosing(day) {
+  if (!confirm(`¿Guardar el cierre del ${day}? Después no se puede borrar.`)) return;
+  if (commit(d => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > localDay(new Date().toISOString())) throw new Error('Día no válido');
+    d.closings = d.closings || [];
+    if (d.closings.some(c => c.day === day)) throw new Error('Ese día ya está cerrado');
+    const report = dayReport(d, day);
+    d.closings.push({id: newId(), day, at: new Date().toISOString(), by: me.id, byName: me.name, report});
+    record(d, `Cierre del día ${day}: ${report.count} ventas, ${money(report.usd, 'USD')} equivalentes`);
+  }, null, ['admin'])) say('Cierre guardado.');
+}
+function renderCierre() {
+  if (!me || !can('admin', 'fiscal')) { $('cBody').replaceChildren(); return; }
+  if (!$('cDay').value) $('cDay').value = localDay(new Date().toISOString());
+  const day = $('cDay').value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { $('cBody').replaceChildren(card(el('div', 'Elige un día.', 'muted'))); return; }
+  const live = dayReport(db, day), saved = (db.closings || []).find(c => c.day === day), out = [];
+  if (saved) {
+    const r = saved.report;
+    out.push(card(el('b', `Cierre guardado: ${day}`), el('div', `Guardado el ${when(saved.at)} por ${saved.byName}`, 'muted'), ...reportLines(r, true).map(lineEl),
+      button('Descargar informe', () => saveText(`cierre-${day}.txt`, reportLines(r, true).join('\n')))));
+    if (r.count !== live.count || r.usd !== live.usd || r.voided !== live.voided || CUR.some(c => r.cash[c] !== live.cash[c]))
+      out.push(card(el('div', 'Hubo cambios después del cierre (por ejemplo, anulaciones). El informe de abajo es el actual.', 'low')));
+  } else if (can('admin')) out.push(card(el('b', 'Este día aún no está cerrado'), button('Guardar cierre de este día', () => saveClosing(day))));
+  out.push(card(el('b', saved ? 'Informe actual' : `Informe del ${day}`), ...reportLines(live, false).map(lineEl),
+    button('Descargar informe', () => saveText(`informe-${day}.txt`, reportLines(live, false).join('\n')))));
+  $('cBody').replaceChildren(...out);
+}
+$('cDay').onchange = renderCierre;
+
 function onSubmit(id, fn) { $(id).onsubmit = e => { e.preventDefault(); fn(); }; }
 
 onSubmit('fProd', () => {
@@ -382,12 +472,52 @@ onSubmit('fCart', () => {
   $('sQty').value = 1; render();
 });
 
+const TOL = 1; // tolerancia de redondeo: 1 centavo de USD
+function payState() {
+  const T = totalUSD(), rates = {USD: 1, CUP: db.rates.CUP, EUR: db.rates.EUR}, pays = [];
+  let V = 0;
+  for (const c of CUR) {
+    const raw = $('pay' + c).value.trim(); if (!raw) continue;
+    const amount = Math.round(Number(raw) * 100);
+    if (!Number.isFinite(Number(raw)) || !isInt(amount, 0)) return {T, rates, pays, error: `Revisa el monto en ${c}.`};
+    if (amount === 0) continue;
+    if (!rates[c]) return {T, rates, pays, error: `Falta la tasa de ${c} (en Ajustes).`};
+    pays.push({currency: c, amount}); V += amount / rates[c];
+  }
+  const short = V < T - TOL ? T - V : 0, cc = $('chg').value;
+  if (!short && V - T > 0 && !rates[cc]) return {T, rates, pays, V, error: `Falta la tasa de ${cc} para dar el vuelto.`};
+  const amt = short ? 0 : Math.round(Math.max(0, V - T) * rates[cc]);
+  return {T, rates, pays, V, short, change: amt > 0 ? {currency: cc, amount: amt} : null};
+}
+const otherCur = (ps, usdCents) => CUR.filter(c => c !== 'USD' && ps.rates[c]).map(c => money(Math.round(usdCents * ps.rates[c]), c));
+function renderPay() {
+  const ps = payState();
+  $('total').textContent = 'Total: ' + money(ps.T, 'USD');
+  $('eq').textContent = ps.T && db.rates.CUP && db.rates.EUR ? '= ' + otherCur(ps, ps.T).join(' · ') : (ps.T ? 'Configura las tasas en Ajustes para cobrar en CUP o EUR.' : '');
+  let info = '';
+  if (ps.error) info = ps.error;
+  else if (!ps.T) info = '';
+  else if (!ps.pays.length) info = 'Escribe lo recibido en cada moneda.';
+  else if (ps.short) info = `Falta: ${money(Math.round(ps.short), 'USD')}` + (otherCur(ps, ps.short).length ? ` (${otherCur(ps, ps.short).join(' · ')})` : '');
+  else info = `Recibido: ${ps.pays.map(p => money(p.amount, p.currency)).join(' + ')}. ` + (ps.change ? `Vuelto: ${money(ps.change.amount, ps.change.currency)}` : 'Sin vuelto.');
+  $('payInfo').textContent = info;
+}
+['payUSD', 'payCUP', 'payEUR', 'chg'].forEach(id => { $(id).oninput = renderPay; $(id).onchange = renderPay; });
+document.querySelectorAll('#exact button').forEach(b => b.onclick = () => {
+  const c = b.dataset.x, T = totalUSD(), r = c === 'USD' ? 1 : db.rates[c];
+  if (!T) return say('Añade productos primero.');
+  if (!r) return say(`Falta la tasa de ${c} (en Ajustes).`);
+  for (const k of CUR) $('pay' + k).value = k === c ? (Math.round(T * r) / 100).toFixed(2) : '';
+  renderPay();
+});
 $('sell').onclick = () => {
   if (!cart.length) return say('Añade al menos un producto.');
-  const cur = $('cur').value, shown = rate(db, cur);
-  if (!shown) return say('Configura la tasa en Ajustes.');
+  const ps = payState();
+  if (ps.error) return say(ps.error);
+  if (!ps.pays.length) return say('Escribe lo recibido.');
+  if (ps.short) return say('Falta cobrar ' + money(Math.round(ps.short), 'USD') + '.');
   const ok = commit(d => {
-    if (rate(d, cur) !== shown) throw new Error('La tasa cambió. Revisa el total');
+    if (d.rates.CUP !== ps.rates.CUP || d.rates.EUR !== ps.rates.EUR) throw new Error('Las tasas cambiaron. Revisa el cobro');
     const sh = myOpen(d); if (!sh) throw new Error('Necesitas un turno abierto a tu nombre. Ve a Turnos');
     for (const i of cart) {
       const p = find(d, i.id);
@@ -395,13 +525,16 @@ $('sell').onclick = () => {
       if (i.qty > p.stock) throw new Error(`No hay suficiente ${p.name}`);
       p.stock -= i.qty;
     }
-    const total = Math.round(totalUSD() * shown);
-    record(d, `Venta: ${cart.map(i => `${i.qty} × ${i.name}`).join(', ')}. Cobrado ${money(total, cur)} (tasa ${shown} por USD)`,
-      {sale: {items: cart.map(i => ({...i})), currency: cur, rate: shown, total, shift: sh.id}});
+    const total = totalUSD();
+    record(d, `Venta: ${cart.map(i => `${i.qty} × ${i.name}`).join(', ')}. Total ${money(total, 'USD')}. Cobrado: ${ps.pays.map(p => money(p.amount, p.currency)).join(' + ')}` +
+      (ps.change ? `. Vuelto: ${money(ps.change.amount, ps.change.currency)}` : ''),
+      {sale: {items: cart.map(i => ({...i})), currency: 'USD', rate: 1, total, shift: sh.id, payments: ps.pays, change: ps.change, rates: {CUP: ps.rates.CUP, EUR: ps.rates.EUR}}});
   }, null, ['admin', 'cajero']);
-  if (ok) { cart = []; render(); say('Venta registrada.'); }
+  if (ok) {
+    cart = []; for (const c of CUR) $('pay' + c).value = '';
+    render(); say('Venta registrada.' + (ps.change ? ` Entrega ${money(ps.change.amount, ps.change.currency)} de vuelto.` : ''));
+  }
 };
-$('cur').onchange = render;
 
 onSubmit('fRate', () => {
   const CUP = Number($('rCUP').value), EUR = Number($('rEUR').value);

@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 4 (de prueba): turnos, con entrega y recepción de caja y mercancía
+MI INVENTARIO - versión 5 (de prueba): cobros combinados con vuelto y cierre del día
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -16,7 +16,7 @@ DATOS
 
 TODAVÍA NO INCLUYE
 Permisos configurables, pantallas de almacén y fiscalizador,
-envíos, sincronización, pagos combinados, vuelto, cierre del día,
+envíos, sincronización, costos y ganancias,
 ni borrado de productos.
 
 TURNOS
@@ -24,3 +24,9 @@ TURNOS
 - Al entregar se cuenta el efectivo por moneda y las unidades de cada producto. La app guarda la diferencia con lo que esperaba; no corrige el inventario sola.
 - Otra persona recibe el turno y cuenta el efectivo. Con eso empieza su turno.
 - Si una venta de un turno YA cerrado se anula después, las cuentas de ese turno no cambian.
+
+COBROS Y CIERRE
+- Los precios se fijan en USD. Se puede cobrar en una o varias monedas; las tasas se fijan en Ajustes.
+- Si se recibe de más, la app calcula el vuelto en la moneda elegida. Se perdona un redondeo de hasta 1 centavo de USD.
+- El efectivo esperado de cada turno suma lo cobrado y resta el vuelto.
+- El cierre del día guarda una copia del informe de ese día. No bloquea ventas ni anulaciones posteriores; si hay cambios, la app lo avisa.
