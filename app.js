@@ -57,7 +57,8 @@ function render() {
     if (db.products.some(p => p.id === old)) s.value = old;
   }
   $('list').replaceChildren(...db.products.map(p => card(el('b', p.name), el('div', money(p.price, 'USD')),
-    el('div', `Existencia: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'))));
+    el('div', `Existencia: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
+    button('Editar', c => editForm(c, p)))));
   if (!db.products.length) $('list').append(el('p', 'Aún no hay productos. Añade el primero arriba.', 'muted'));
   $('cart').replaceChildren(...cart.map((i, n) => {
     const b = el('button', 'Quitar', 'alt'); b.type = 'button'; b.onclick = () => { cart.splice(n, 1); render(); };
@@ -65,8 +66,72 @@ function render() {
   }));
   const cur = $('cur').value, r = rate(db, cur);
   $('total').textContent = r ? 'Total: ' + money(Math.round(totalUSD() * r), cur) : `Falta la tasa de ${cur} (en Ajustes)`;
-  $('log').replaceChildren(...db.log.slice(-100).reverse().map(e => card(el('div', new Date(e.date).toLocaleString('es'), 'muted'), el('div', e.text))));
+  $('log').replaceChildren(...db.log.map((e, n) => ({e, n})).slice(-100).reverse().map(({e, n}) => {
+    const c = card(el('div', new Date(e.date).toLocaleString('es'), 'muted'), el('div', e.text));
+    if (e.sale) {
+      if (isVoided(db, n)) c.append(el('div', 'ANULADA', 'low'));
+      else c.append(button('Anular venta', box => voidForm(box, n, e.date)));
+    }
+    return c;
+  }));
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
+}
+
+function button(text, onClick) {
+  const b = el('button', text, 'alt'); b.type = 'button'; b.style.marginTop = '10px';
+  b.onclick = () => onClick(b.parentElement); return b;
+}
+// Formulario que se abre dentro de una tarjeta.
+function inlineForm(box, fields, okText, onOk) {
+  if (box.querySelector('form')) return;
+  const f = el('form'); f.style.marginTop = '12px';
+  const inputs = fields.map(([text, attrs]) => {
+    const label = el('label', text), input = el('input'); Object.assign(input, {required: true}, attrs);
+    label.append(input); f.append(label); return input;
+  });
+  const row = el('div', undefined, 'row'), cancel = el('button', 'Cancelar', 'alt');
+  cancel.type = 'button'; cancel.onclick = () => f.remove();
+  row.append(el('button', okText), cancel); f.append(row);
+  f.onsubmit = e => { e.preventDefault(); onOk(inputs.map(i => i.value.trim())); };
+  box.append(f);
+}
+
+function editForm(box, old) {
+  inlineForm(box, [
+    ['Nombre', {value: old.name, maxLength: 80}],
+    ['Precio de venta (USD)', {type: 'number', min: '0.01', step: '0.01', value: (old.price / 100).toFixed(2)}]
+  ], 'Guardar cambios', ([name, text]) => {
+    const price = Math.round(Number(text) * 100);
+    if (!name || !isInt(price, 1)) return say('Revisa el nombre y el precio.');
+    if (name === old.name && price === old.price) return say('No hiciste cambios.');
+    if (commit(d => {
+      const p = find(d, old.id);
+      if (p.name !== old.name || p.price !== old.price) throw new Error('El producto cambió. Vuelve a abrir la app');
+      if (d.products.some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
+      p.name = name; p.price = price;
+      record(d, `Producto editado: ${old.name}, ${money(old.price, 'USD')} → ${name}, ${money(price, 'USD')}`);
+    })) say('Cambios guardados.');
+  });
+}
+
+// La venta original no se modifica: la anulación es un registro nuevo.
+const isVoided = (d, n) => d.log.some(e => e.void && e.void.ref === n);
+function voidForm(box, n, date) {
+  inlineForm(box, [['Motivo de la anulación', {maxLength: 120}]], 'Confirmar anulación', ([reason]) => {
+    if (!reason) return say('Escribe el motivo.');
+    if (!confirm('¿Anular esta venta? La mercancía volverá al inventario. Si ya cobraste, devuelve el dinero.')) return;
+    if (commit(d => {
+      const e = d.log[n];
+      if (!e || !e.sale || e.date !== date) throw new Error('No se encontró la venta');
+      if (isVoided(d, n)) throw new Error('Esta venta ya estaba anulada');
+      for (const i of e.sale.items) {
+        const p = find(d, i.id);
+        if (!isInt(p.stock + i.qty, 0)) throw new Error('Cantidad no válida');
+        p.stock += i.qty;
+      }
+      record(d, `Anulación de la venta del ${new Date(date).toLocaleString('es')} (${money(e.sale.total, e.sale.currency)}). Motivo: ${reason}`, {void: {ref: n}});
+    })) say('Venta anulada. La mercancía volvió al inventario.');
+  });
 }
 
 function onSubmit(id, fn) { $(id).onsubmit = e => { e.preventDefault(); fn(); }; }

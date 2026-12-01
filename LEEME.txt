@@ -1,4 +1,4 @@
-MI INVENTARIO - primera versión (de prueba)
+MI INVENTARIO - versión 2 (de prueba): edición de productos y anulación de ventas
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -17,4 +17,4 @@ DATOS
 TODAVÍA NO INCLUYE
 Usuarios, contraseñas, roles, turnos, pantallas de almacén y fiscalizador,
 envíos, sincronización, pagos combinados, vuelto, cierre del día,
-anulaciones, ni edición de productos y precios.
+ni borrado de productos.
