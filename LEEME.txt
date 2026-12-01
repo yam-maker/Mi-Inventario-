@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 5 (de prueba): cobros combinados con vuelto y cierre del día
+MI INVENTARIO - versión 6 (de prueba): datos de prueba y botón para borrar todos los datos
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -30,3 +30,8 @@ COBROS Y CIERRE
 - Si se recibe de más, la app calcula el vuelto en la moneda elegida. Se perdona un redondeo de hasta 1 centavo de USD.
 - El efectivo esperado de cada turno suma lo cobrado y resta el vuelto.
 - El cierre del día guarda una copia del informe de ese día. No bloquea ventas ni anulaciones posteriores; si hay cambios, la app lo avisa.
+
+DATOS DE PRUEBA
+- Ajustes > Cargar datos de prueba: crea los usuarios caja1, caja2, alma y fisca (contraseña prueba123) y los productos PRUEBA A y PRUEBA B.
+- Ajustes > Borrar todos los datos: deja la app como nueva (pide tu contraseña y escribir BORRAR). No se puede deshacer.
+- Antes del uso real, borra los datos de prueba. Esos usuarios tienen una contraseña conocida.

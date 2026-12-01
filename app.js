@@ -79,8 +79,9 @@ function commit(change, restoring, roles = ['admin']) {
     }
     if (change) change(next);
     localStorage.setItem(KEY, JSON.stringify(next));
-    db = next; broken = false; render(); return true;
+    db = next; broken = false;
   } catch (e) { say('No se guardó: ' + e.message); return false; }
+  render(); return true;
 }
 const record = (d, text, extra) => d.log.push({date: new Date().toISOString(), text: me ? `${text} · Por: ${me.name}` : text, ...(me ? {by: me.id} : {}), ...extra});
 const money = (cents, cur) => (cents / 100).toFixed(2) + ' ' + cur;
@@ -122,6 +123,7 @@ function render() {
   renderAccess();
   renderShifts();
   renderCierre();
+  renderTest();
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
 }
 
@@ -204,6 +206,7 @@ function show(tab) {
 function logout() {
   me = null; cart = [];
   for (const c of CUR) $('pay' + c).value = '';
+  $('wipeBox').replaceChildren();
   document.querySelectorAll('main form').forEach(f => f.reset());
   document.querySelectorAll('.card > form').forEach(f => f.remove());
   render(); show('login');
@@ -222,7 +225,7 @@ function renderAccess() {
   $('fObs').hidden = !can('fiscal'); $('adminBox').hidden = !can('admin');
   $('who').textContent = me ? `${me.name} · ${ROLES[me.role]}` : '';
   if (!me) for (const id of ['list', 'log', 'users', 'cart']) $(id).replaceChildren();
-  $('users').replaceChildren(...(can('admin') ? db.users : []).map(u => {
+  $('users').replaceChildren(...(can('admin') ? (db.users || []) : []).map(u => {
     const c = card(el('b', u.name), el('div', `${ROLES[u.role]}${u.active ? '' : ' · desactivado'}`, 'muted'));
     if (u.id !== me.id) c.append(
       button(u.active ? 'Desactivar' : 'Activar', () => changeUser(u.id, x => x.active = !u.active, u.active ? 'desactivado' : 'activado')),
@@ -540,6 +543,47 @@ onSubmit('fRate', () => {
   const CUP = Number($('rCUP').value), EUR = Number($('rEUR').value);
   if (!(CUP > 0 && EUR > 0)) return say('Las tasas deben ser mayores que cero.');
   if (commit(d => { d.rates = {CUP, EUR}; record(d, `Tasas por 1 USD: ${CUP} CUP, ${EUR} EUR`); })) say('Tasas guardadas.');
+});
+
+// ---------- Datos de prueba y borrado total ----------
+function renderTest() {
+  $('testBanner').hidden = !(me && db.testData);
+  $('loadTest').hidden = !(can('admin') && !db.products.length && !shifts(db).length && !db.log.some(e => e.sale));
+}
+$('loadTest').onclick = async () => {
+  if (!can('admin') || busy) return;
+  const d0 = load();
+  if (d0.products.length || shifts(d0).length || d0.log.some(e => e.sale)) return say('Solo se puede cargar en una app sin productos, turnos ni ventas.');
+  busy = true;
+  try {
+    const users = [];
+    for (const [name, role] of [['caja1', 'cajero'], ['caja2', 'cajero'], ['alma', 'almacenero'], ['fisca', 'fiscal']]) users.push(await makeUser(name, 'prueba123', role));
+    if (commit(d => {
+      if (d.products.length || shifts(d).length || d.log.some(e => e.sale)) throw new Error('Ya hay datos');
+      for (const u of users) if (d.users.some(x => x.name.toLowerCase() === u.name.toLowerCase())) throw new Error(`Ya existe el usuario ${u.name}`);
+      d.users.push(...users);
+      if (d.rates.CUP === null && d.rates.EUR === null) d.rates = {CUP: 100, EUR: 0.9};
+      d.products.push({id: newId(), name: 'PRUEBA A', price: 250, stock: 20}, {id: newId(), name: 'PRUEBA B', price: 100, stock: 20});
+      d.testData = true;
+      record(d, 'Datos de prueba cargados (usuarios caja1, caja2, alma y fisca con la contraseña prueba123)');
+    })) say('Datos de prueba cargados. Los usuarios de prueba usan la contraseña prueba123.');
+  } catch (e) { say('No se pudo cargar: ' + e.message); }
+  finally { busy = false; }
+};
+$('wipe').onclick = () => inlineForm($('wipeBox'), [
+  ['Tu contraseña de administrador', {type: 'password', maxLength: 100}],
+  ['Escribe BORRAR para confirmar', {maxLength: 10}]
+], 'Borrar todo', async ([pass, word]) => {
+  if (!can('admin') || busy) return;
+  if (word !== 'BORRAR') return say('Escribe BORRAR, con mayúsculas.');
+  busy = true;
+  try {
+    const u = (load().users || []).find(x => x.id === me.id);
+    if (!u || await hashPass(pass, u.salt) !== u.hash) return say('Contraseña incorrecta.');
+    if (!confirm('ÚLTIMO AVISO: se borrarán TODOS los datos de este teléfono (usuarios, productos, ventas, turnos y cierres). ¿Continuar?')) return;
+    if (commit(null, empty())) { logout(); say('Datos borrados. Crea el administrador para empezar.'); }
+  } catch (e) { say('No se pudo borrar: ' + e.message); }
+  finally { busy = false; }
 });
 
 $('exp').onclick = () => {
