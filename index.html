@@ -18,8 +18,8 @@ button{min-height:46px;border:0;border-radius:14px;padding:8px 16px;background:#
 button.alt{background:#37327A;color:#fff}
 .row{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .muted{color:#B9B6DD;font-size:14px}.low{color:#FFB866}
-nav{position:fixed;bottom:0;left:0;right:0;background:#1E1B42;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px}
-nav button{background:transparent;color:#fff;font-size:13px;padding:4px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#1E1B42;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;padding:8px}
+nav button{background:transparent;color:#fff;font-size:12px;padding:4px 2px}
 nav button[aria-current=page]{background:#C6F45D;color:#12102B}
 #msg{position:sticky;top:8px;z-index:1;background:#FFE4B5;color:#16133A;border-radius:12px;padding:12px;margin-bottom:8px}
 section{display:none}section.on{display:block}
@@ -33,12 +33,13 @@ section{display:none}section.on{display:block}
 <label>Contraseña<input id="lPass" type="password" required autocomplete="off"></label>
 <label id="lRepeatBox">Repite la contraseña<input id="lPass2" type="password" autocomplete="off"></label><button id="lBtn">Entrar</button></form>
 <div id="rescue" class="card" hidden><label>Restaurar una copia<input id="imp2" type="file" accept=".json,application/json" style="padding:10px"></label></div></section>
-<section id="venta"><h1>Nueva venta</h1>
+<section id="venta"><h1>Nueva venta</h1><p id="noShift" class="low" hidden></p>
 <form id="fCart" class="card"><label>Producto<select id="sProd" required></select></label>
 <label>Cantidad<input id="sQty" type="number" min="1" step="1" value="1" required></label><button>Añadir</button></form>
 <div id="cart"></div>
 <div class="card"><label>Cobrar en<select id="cur"><option>USD</option><option>CUP</option><option>EUR</option></select></label>
 <h2 id="total" aria-live="polite"></h2><button id="sell">Confirmar venta</button></div></section>
+<section id="turnos"><h1>Turnos</h1><div id="shiftStatus"></div><h2>Historial de turnos</h2><div id="shiftList"></div></section>
 <section id="inv"><h1>Inventario</h1>
 <form id="fProd" class="card"><h2>Nuevo producto</h2><label>Nombre<input id="pName" required maxlength="80"></label>
 <label>Precio de venta (USD)<input id="pPrice" type="number" min="0.01" step="0.01" required></label>
@@ -48,7 +49,7 @@ section{display:none}section.on{display:block}
 <label>Cantidad<input id="mQty" type="number" min="1" step="1" required></label>
 <label>Motivo<input id="mNote" required maxlength="120"></label><button>Registrar</button></form>
 <div id="list"></div></section>
-<section id="hist"><h1>Historial <small class="muted">v3</small></h1>
+<section id="hist"><h1>Historial <small class="muted">v4</small></h1>
 <form id="fObs" class="card" hidden><label>Conteo u observación<input id="obs" required maxlength="200"></label><button>Registrar observación</button></form><p class="muted">Los 100 registros más recientes. La copia de seguridad los incluye todos.</p><div id="log"></div></section>
 <section id="aj"><h1>Ajustes</h1>
 <div class="card"><div id="who"></div><button id="logout" class="alt" type="button" style="margin-top:10px">Cerrar sesión</button></div>
@@ -60,7 +61,7 @@ section{display:none}section.on{display:block}
 <div class="card"><h2>Copia de seguridad</h2><p class="muted">Guárdala también fuera de este teléfono.</p><button id="exp">Descargar copia</button>
 <label style="margin-top:16px">Restaurar desde un archivo<input id="imp" type="file" accept=".json,application/json" style="padding:10px"></label></div></div></section>
 </main>
-<nav><button data-t="venta" aria-current="page">Vender</button><button data-t="inv">Inventario</button><button data-t="hist">Historial</button><button data-t="aj">Ajustes</button></nav>
+<nav><button data-t="venta" aria-current="page">Vender</button><button data-t="turnos">Turnos</button><button data-t="inv">Inventario</button><button data-t="hist">Historial</button><button data-t="aj">Ajustes</button></nav>
 <script src="app.js"></script>
 </body>
 </html>

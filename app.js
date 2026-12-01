@@ -2,7 +2,7 @@
 const KEY = 'miInventario.v1';
 const $ = id => document.getElementById(id);
 const ROLES = {admin: 'Administrador', cajero: 'Vendedor cajero', almacenero: 'Almacenero', fiscal: 'Fiscalizador'};
-const TABS = {admin: ['venta', 'inv', 'hist', 'aj'], cajero: ['venta', 'inv', 'hist', 'aj'], almacenero: ['inv', 'hist', 'aj'], fiscal: ['inv', 'hist', 'aj']};
+const TABS = {admin: ['venta', 'turnos', 'inv', 'hist', 'aj'], cajero: ['venta', 'turnos', 'inv', 'hist', 'aj'], almacenero: ['inv', 'hist', 'aj'], fiscal: ['turnos', 'inv', 'hist', 'aj']};
 const empty = () => ({version: 1, rates: {CUP: null, EUR: null}, products: [], log: []});
 
 // El dinero se guarda en centavos (enteros) para evitar errores de decimales.
@@ -10,8 +10,18 @@ const isInt = (n, min) => Number.isSafeInteger(n) && n >= min;
 const isRate = r => r === null || (Number.isFinite(r) && r > 0);
 const validUsers = u => u === undefined || (Array.isArray(u) && u.every(x => x && [x.id, x.name, x.salt, x.hash].every(v => typeof v === 'string') &&
   Object.hasOwn(ROLES, x.role) && typeof x.active === 'boolean') && (!u.length || u.some(x => x.role === 'admin' && x.active)));
+const CUR = ['USD', 'CUP', 'EUR'];
+const validCash = o => !!o && CUR.every(c => isInt(o[c], 0));
+const str = v => typeof v === 'string';
+const validShifts = s => s === undefined || (Array.isArray(s) && s.every(x => x && ['id', 'seller', 'name', 'start'].every(k => str(x[k])) &&
+  ['open', 'handover', 'closed'].includes(x.status) && validCash(x.opening) &&
+  (x.status !== 'handover' || !!x.handover) &&
+  (!x.handover || (validCash(x.handover.counted) && validCash(x.handover.expected) && str(x.handover.byName) && str(x.handover.by) && str(x.handover.date) &&
+    Array.isArray(x.handover.stock) && x.handover.stock.every(i => i && str(i.name) && Number.isSafeInteger(i.counted) && Number.isSafeInteger(i.system)))) &&
+  (!x.received || (!!x.handover && validCash(x.received.counted) && str(x.received.byName) && str(x.received.by) && str(x.received.date)))) &&
+  s.filter(x => x.status !== 'closed').length <= 1);
 function valid(d) {
-  return !!d && validUsers(d.users) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
+  return !!d && validUsers(d.users) && validShifts(d.shifts) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
     Array.isArray(d.products) && d.products.every(p => p && typeof p.id === 'string' &&
       typeof p.name === 'string' && isInt(p.price, 1) && isInt(p.stock, 0)) &&
     new Set(d.products.map(p => p.id)).size === d.products.length &&
@@ -103,6 +113,7 @@ function render() {
     return c;
   }));
   renderAccess();
+  renderShifts();
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
 }
 
@@ -153,6 +164,8 @@ function voidForm(box, n, date) {
       const e = d.log[n];
       if (!e || !e.sale || e.date !== date) throw new Error('No se encontró la venta');
       if (isVoided(d, n)) throw new Error('Esta venta ya estaba anulada');
+      const own = shifts(d).find(s => s.id === e.sale.shift);
+      if (own && own.status === 'handover') throw new Error('La entrega de ese turno está pendiente. Recíbela o cancélala primero');
       for (const i of e.sale.items) {
         const p = find(d, i.id);
         if (!isInt(p.stock + i.qty, 0)) throw new Error('Cantidad no válida');
@@ -217,6 +230,126 @@ function changeUser(id, change, what) {
   if (commit(d => { const u = d.users.find(x => x.id === id); if (!u || u.id === me.id) throw new Error('No permitido'); change(u); record(d, `Usuario ${u.name}: ${what}`); })) say('Usuario actualizado.');
 }
 
+// ---------- Turnos ----------
+const shifts = d => d.shifts || [];
+const activeShift = d => shifts(d).find(s => s.status !== 'closed');
+const myOpen = d => (me ? shifts(d).find(s => s.status === 'open' && s.seller === me.id) : undefined);
+const voidedSet = d => new Set(d.log.filter(e => e.void).map(e => e.void.ref));
+const shiftSales = (d, s) => { const v = voidedSet(d); return d.log.filter((e, n) => e.sale && e.sale.shift === s.id && !v.has(n)); };
+function expectedCash(d, s) { const t = {...s.opening}; for (const e of shiftSales(d, s)) t[e.sale.currency] += e.sale.total; return t; }
+const cashText = o => CUR.map(c => money(o[c], c)).join(' · ');
+const diffCash = (a, b) => Object.fromEntries(CUR.map(c => [c, a[c] - b[c]]));
+const signed = (v, c) => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v), c);
+const diffText = o => { const p = CUR.filter(c => o[c] !== 0).map(c => signed(o[c], c)); return p.length ? p.join(' · ') : 'sin diferencias'; };
+const stockDiffText = list => { const p = list.filter(i => i.counted !== i.system).map(i => `${i.name} ${i.counted - i.system > 0 ? '+' : ''}${i.counted - i.system}`); return p.length ? p.join(', ') : 'sin diferencias'; };
+const when = iso => new Date(iso).toLocaleString('es');
+const cashFields = prefix => CUR.map(c => [`${prefix} ${c}`, {type: 'number', min: '0', step: '0.01', value: ''}]);
+const cashFrom = vals => Object.fromEntries(CUR.map((c, i) => [c, Math.round(Number(vals[i]) * 100)]));
+const cashOk = o => CUR.every(c => isInt(o[c], 0));
+const optional = {required: false, maxLength: 200};
+
+function startForm(box) {
+  inlineForm(box, cashFields('Efectivo inicial en'), 'Iniciar turno', vals => {
+    const opening = cashFrom(vals);
+    if (!cashOk(opening)) return say('Revisa los montos.');
+    if (commit(d => {
+      if (shifts(d).some(s => s.status !== 'closed')) throw new Error('Ya hay un turno activo');
+      d.shifts = shifts(d);
+      d.shifts.push({id: newId(), seller: me.id, name: me.name, start: new Date().toISOString(), status: 'open', opening});
+      record(d, `Turno iniciado. Efectivo inicial: ${cashText(opening)}`);
+    }, null, ['admin', 'cajero'])) say('Turno iniciado.');
+  });
+}
+
+function handoverForm(box, sh) {
+  const ids = db.products.map(p => p.id);
+  const fields = [...cashFields('Efectivo contado en'), ...db.products.map(p => [`Unidades contadas: ${p.name}`, {type: 'number', min: '0', step: '1', value: ''}]), ['Observación (opcional)', optional]];
+  inlineForm(box, fields, 'Entregar turno', vals => {
+    const counted = cashFrom(vals), counts = vals.slice(3, 3 + ids.length).map(Number), note = vals[3 + ids.length];
+    if (!cashOk(counted) || !counts.every(n => isInt(n, 0))) return say('Revisa los montos y las cantidades.');
+    if (!confirm('¿Entregar el turno? No podrás vender hasta que otra persona lo reciba.')) return;
+    if (commit(d => {
+      const s = shifts(d).find(x => x.id === sh.id);
+      if (!s || s.status !== 'open') throw new Error('El turno ya no está abierto');
+      if (s.seller !== me.id && me.role !== 'admin') throw new Error('Solo quien tiene el turno puede entregarlo');
+      if (d.products.length !== ids.length) throw new Error('Cambió la lista de productos. Cuenta otra vez');
+      const stock = ids.map((id, i) => { const p = find(d, id); return {id, name: p.name, counted: counts[i], system: p.stock}; });
+      const expected = expectedCash(d, s);
+      s.status = 'handover';
+      s.handover = {date: new Date().toISOString(), by: me.id, byName: me.name, counted, expected, stock, note};
+      record(d, `Entrega del turno de ${s.name}. Efectivo contado: ${cashText(counted)}. Diferencia de efectivo: ${diffText(diffCash(counted, expected))}. Mercancía: ${stockDiffText(stock)}${note ? '. Nota: ' + note : ''}`);
+    }, null, ['admin', 'cajero'])) say('Turno entregado. Otra persona debe recibirlo.');
+  });
+}
+
+function receiveForm(box, sh) {
+  inlineForm(box, [...cashFields('Efectivo que recibes en'), ['Observación (opcional)', optional]], 'Recibir turno', vals => {
+    const counted = cashFrom(vals), note = vals[3];
+    if (!cashOk(counted)) return say('Revisa los montos.');
+    if (commit(d => {
+      const s = shifts(d).find(x => x.id === sh.id);
+      if (!s || s.status !== 'handover') throw new Error('No hay una entrega pendiente');
+      if (s.handover.by === me.id || s.seller === me.id) throw new Error('No puedes recibir tu propia entrega');
+      const now = new Date().toISOString();
+      s.received = {date: now, by: me.id, byName: me.name, counted, note};
+      s.status = 'closed'; s.end = now;
+      d.shifts.push({id: newId(), seller: me.id, name: me.name, start: now, status: 'open', opening: counted});
+      record(d, `Turno de ${s.name} recibido por ${me.name}. Efectivo recibido: ${cashText(counted)}. Diferencia con lo entregado: ${diffText(diffCash(counted, s.handover.counted))}${note ? '. Nota: ' + note : ''}`);
+    }, null, ['admin', 'cajero'])) say('Turno recibido. Ya puedes vender.');
+  });
+}
+
+function cancelHandover(sh) {
+  if (!confirm('¿Cancelar la entrega? El turno volverá a estar abierto.')) return;
+  if (commit(d => {
+    const s = shifts(d).find(x => x.id === sh.id);
+    if (!s || s.status !== 'handover') throw new Error('No hay una entrega pendiente');
+    if (s.handover.by !== me.id && me.role !== 'admin') throw new Error('Solo quien entregó puede cancelarla');
+    s.status = 'open'; delete s.handover;
+    record(d, `Entrega cancelada: el turno de ${s.name} sigue abierto`);
+  }, null, ['admin', 'cajero'])) say('Entrega cancelada.');
+}
+
+function renderShifts() {
+  if (!me) { $('shiftStatus').replaceChildren(); $('shiftList').replaceChildren(); return; }
+  const mine = myOpen(db), act = activeShift(db), full = can('admin', 'fiscal'), seller = can('admin', 'cajero');
+  $('noShift').hidden = !(seller && !mine);
+  $('noShift').textContent = act && act.status === 'handover' ? 'Hay una entrega de turno pendiente. Recíbela en Turnos para poder vender.' : 'No tienes un turno abierto. Ve a Turnos.';
+  const box = card();
+  if (!act) {
+    box.append(el('b', 'Sin turno activo'), el('div', 'Nadie está vendiendo ahora.', 'muted'));
+    if (seller) box.append(button('Iniciar turno', startForm));
+  } else if (act.status === 'open') {
+    box.append(el('b', `Turno abierto: ${act.name}`), el('div', `Desde ${when(act.start)}`, 'muted'), el('div', `Ventas: ${shiftSales(db, act).length}`));
+    if (full) box.append(el('div', `Efectivo esperado: ${cashText(expectedCash(db, act))}`, 'muted'));
+    if (seller && (act.seller === me.id || can('admin'))) box.append(button('Entregar turno', b => handoverForm(b, act)));
+  } else {
+    const h = act.handover;
+    box.append(el('b', `Entrega pendiente de ${act.name}`), el('div', `Entregado el ${when(h.date)} por ${h.byName}`, 'muted'));
+    if (full) box.append(el('div', `Efectivo contado: ${cashText(h.counted)}`), el('div', `Diferencia de efectivo: ${diffText(diffCash(h.counted, h.expected))}`), el('div', `Mercancía: ${stockDiffText(h.stock)}`));
+    if (seller && h.by !== me.id && act.seller !== me.id) box.append(button('Recibir turno', b => receiveForm(b, act)));
+    if (seller && (h.by === me.id || can('admin'))) box.append(button('Cancelar entrega', () => cancelHandover(act)));
+  }
+  $('shiftStatus').replaceChildren(box);
+  const tone = t => (t === 'sin diferencias' ? 'muted' : 'low');
+  $('shiftList').replaceChildren(...shifts(db).slice().reverse()
+    .filter(s => full || s.seller === me.id || (s.received && s.received.by === me.id)).slice(0, 30).map(s => {
+      const c = card(el('b', s.name), el('div', `${when(s.start)} → ${s.end ? when(s.end) : s.status === 'handover' ? 'entrega pendiente' : 'en curso'}`, 'muted'),
+        el('div', `Efectivo inicial: ${cashText(s.opening)}`, 'muted'));
+      if (s.handover) {
+        const dc = diffText(diffCash(s.handover.counted, s.handover.expected)), ds = stockDiffText(s.handover.stock);
+        c.append(el('div', `Entregó ${s.handover.byName}: ${cashText(s.handover.counted)}`), el('div', `Diferencia de efectivo: ${dc}`, tone(dc)), el('div', `Mercancía: ${ds}`, tone(ds)));
+        if (s.handover.note) c.append(el('div', `Nota: ${s.handover.note}`, 'muted'));
+      }
+      if (s.received) {
+        const dr = diffText(diffCash(s.received.counted, s.handover.counted));
+        c.append(el('div', `Recibió ${s.received.byName}: ${cashText(s.received.counted)}`), el('div', `Diferencia con lo entregado: ${dr}`, tone(dr)));
+        if (s.received.note) c.append(el('div', `Nota: ${s.received.note}`, 'muted'));
+      }
+      return c;
+    }));
+}
+
 function onSubmit(id, fn) { $(id).onsubmit = e => { e.preventDefault(); fn(); }; }
 
 onSubmit('fProd', () => {
@@ -255,6 +388,7 @@ $('sell').onclick = () => {
   if (!shown) return say('Configura la tasa en Ajustes.');
   const ok = commit(d => {
     if (rate(d, cur) !== shown) throw new Error('La tasa cambió. Revisa el total');
+    const sh = myOpen(d); if (!sh) throw new Error('Necesitas un turno abierto a tu nombre. Ve a Turnos');
     for (const i of cart) {
       const p = find(d, i.id);
       if (p.price !== i.price) throw new Error(`Cambió el precio de ${p.name}. Quítalo y añádelo otra vez`);
@@ -263,7 +397,7 @@ $('sell').onclick = () => {
     }
     const total = Math.round(totalUSD() * shown);
     record(d, `Venta: ${cart.map(i => `${i.qty} × ${i.name}`).join(', ')}. Cobrado ${money(total, cur)} (tasa ${shown} por USD)`,
-      {sale: {items: cart.map(i => ({...i})), currency: cur, rate: shown, total}});
+      {sale: {items: cart.map(i => ({...i})), currency: cur, rate: shown, total, shift: sh.id}});
   }, null, ['admin', 'cajero']);
   if (ok) { cart = []; render(); say('Venta registrada.'); }
 };
