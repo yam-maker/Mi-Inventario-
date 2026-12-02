@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 6 (de prueba): datos de prueba y botón para borrar todos los datos
+MI INVENTARIO - versión 7 (de prueba): almacén y envíos al local
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -15,8 +15,8 @@ DATOS
 - La copia no está cifrada.
 
 TODAVÍA NO INCLUYE
-Permisos configurables, pantallas de almacén y fiscalizador,
-envíos, sincronización, costos y ganancias,
+Permisos configurables,
+sincronización, costos y ganancias,
 ni borrado de productos.
 
 TURNOS
@@ -35,3 +35,9 @@ DATOS DE PRUEBA
 - Ajustes > Cargar datos de prueba: crea los usuarios caja1, caja2, alma y fisca (contraseña prueba123) y los productos PRUEBA A y PRUEBA B.
 - Ajustes > Borrar todos los datos: deja la app como nueva (pide tu contraseña y escribir BORRAR). No se puede deshacer.
 - Antes del uso real, borra los datos de prueba. Esos usuarios tienen una contraseña conocida.
+
+ALMACÉN Y ENVÍOS
+- Cada producto tiene dos existencias: las del almacén y las del local (las que se venden).
+- El almacenero registra entradas al almacén y prepara envíos. Las unidades salen del almacén y quedan "en camino".
+- En el local, un cajero o el administrador (no quien preparó el envío) cuenta lo que llegó y confirma. Solo entonces suman al local.
+- Las diferencias entre lo enviado y lo recibido quedan registradas; la app no las corrige sola.

@@ -2,7 +2,7 @@
 const KEY = 'miInventario.v1';
 const $ = id => document.getElementById(id);
 const ROLES = {admin: 'Administrador', cajero: 'Vendedor cajero', almacenero: 'Almacenero', fiscal: 'Fiscalizador'};
-const TABS = {admin: ['venta', 'turnos', 'cierre', 'inv', 'hist', 'aj'], cajero: ['venta', 'turnos', 'inv', 'hist', 'aj'], almacenero: ['inv', 'hist', 'aj'], fiscal: ['turnos', 'cierre', 'inv', 'hist', 'aj']};
+const TABS = {admin: ['venta', 'turnos', 'cierre', 'envios', 'inv', 'hist', 'aj'], cajero: ['venta', 'turnos', 'envios', 'inv', 'hist', 'aj'], almacenero: ['envios', 'inv', 'hist', 'aj'], fiscal: ['turnos', 'cierre', 'envios', 'inv', 'hist', 'aj']};
 const empty = () => ({version: 1, rates: {CUP: null, EUR: null}, products: [], log: []});
 
 // El dinero se guarda en centavos (enteros) para evitar errores de decimales.
@@ -24,14 +24,18 @@ const validReport = r => !!r && [r.count, r.voided, r.usd, r.voids].every(Number
   ['cash', 'change'].every(k => !!r[k] && CUR.every(c => Number.isSafeInteger(r[k][c]))) &&
   Array.isArray(r.units) && r.units.every(u => u && str(u.name) && Number.isSafeInteger(u.qty)) &&
   Array.isArray(r.sellers) && r.sellers.every(s => s && str(s.name) && Number.isSafeInteger(s.count) && Number.isSafeInteger(s.usd)) &&
-  Array.isArray(r.shifts) && r.shifts.every(str) &&
+  Array.isArray(r.shifts) && r.shifts.every(str) && (r.ships === undefined || (Array.isArray(r.ships) && r.ships.every(str))) &&
   (r.stock === undefined || (Array.isArray(r.stock) && r.stock.every(s => s && str(s.name) && Number.isSafeInteger(s.stock))));
 const validClosings = c => c === undefined || (Array.isArray(c) && c.every(x => x && ['id', 'day', 'at', 'byName'].every(k => str(x[k])) &&
   /^\d{4}-\d{2}-\d{2}$/.test(x.day) && validReport(x.report)) && new Set(c.map(x => x.day)).size === c.length);
+const validShipments = s => s === undefined || (Array.isArray(s) && s.every(x => x && Number.isSafeInteger(x.no) && ['id', 'date', 'by', 'byName'].every(k => str(x[k])) &&
+  ['transit', 'received', 'cancelled'].includes(x.status) && Array.isArray(x.items) && x.items.every(i => i && str(i.id) && str(i.name) && isInt(i.qty, 0)) &&
+  (x.status !== 'received' || (!!x.received && str(x.received.date) && str(x.received.by) && str(x.received.byName) && Array.isArray(x.received.items) &&
+    x.received.items.every(i => i && str(i.name) && isInt(i.sent, 0) && isInt(i.got, 0))))));
 function valid(d) {
-  return !!d && validUsers(d.users) && validShifts(d.shifts) && validClosings(d.closings) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
+  return !!d && validUsers(d.users) && validShifts(d.shifts) && validClosings(d.closings) && validShipments(d.shipments) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
     Array.isArray(d.products) && d.products.every(p => p && typeof p.id === 'string' &&
-      typeof p.name === 'string' && isInt(p.price, 1) && isInt(p.stock, 0)) &&
+      typeof p.name === 'string' && isInt(p.price, 1) && isInt(p.stock, 0) && (p.wstock === undefined || isInt(p.wstock, 0))) &&
     new Set(d.products.map(p => p.id)).size === d.products.length &&
     Array.isArray(d.log) && d.log.every(e => e && typeof e.date === 'string' && typeof e.text === 'string');
 }
@@ -99,7 +103,8 @@ function render() {
     if (db.products.some(p => p.id === old)) s.value = old;
   }
   $('list').replaceChildren(...db.products.map(p => card(el('b', p.name), el('div', money(p.price, 'USD')),
-    el('div', `Existencia: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
+    el('div', `En el local: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
+    ...(can('admin', 'almacenero', 'fiscal') ? [el('div', `Almacén: ${p.wstock || 0}`, 'muted')] : []),
     ...(can('admin') ? [button('Editar', c => editForm(c, p))] : []))));
   if (!db.products.length) $('list').append(el('p', 'Aún no hay productos. Añade el primero arriba.', 'muted'));
   $('cart').replaceChildren(...cart.map((i, n) => {
@@ -124,6 +129,7 @@ function render() {
   renderShifts();
   renderCierre();
   renderTest();
+  renderShip();
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
 }
 
@@ -206,7 +212,7 @@ function show(tab) {
 function logout() {
   me = null; cart = [];
   for (const c of CUR) $('pay' + c).value = '';
-  $('wipeBox').replaceChildren();
+  $('wipeBox').replaceChildren(); $('shipBox').replaceChildren();
   document.querySelectorAll('main form').forEach(f => f.reset());
   document.querySelectorAll('.card > form').forEach(f => f.remove());
   render(); show('login');
@@ -219,7 +225,7 @@ function renderAccess() {
   $('lRepeatBox').hidden = !setup; $('rescue').hidden = !broken;
   document.querySelector('nav').style.display = me ? '' : 'none';
   document.querySelectorAll('nav button').forEach(b => b.hidden = !me || !TABS[me.role].includes(b.dataset.t));
-  $('fProd').hidden = !can('admin'); $('fMove').hidden = !can('admin', 'almacenero');
+  $('fProd').hidden = !can('admin'); $('fMove').hidden = !can('admin');
   $('mType').options[1].hidden = $('mType').options[1].disabled = !can('admin');
   if (!can('admin')) $('mType').value = '1';
   $('fObs').hidden = !can('fiscal'); $('adminBox').hidden = !can('admin');
@@ -376,7 +382,7 @@ function renderShifts() {
 const localDay = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function dayReport(d, day) {
   const v = voidedSet(d), names = Object.fromEntries((d.users || []).map(u => [u.id, u.name]));
-  const r = {count: 0, voided: 0, usd: 0, cash: {USD: 0, CUP: 0, EUR: 0}, change: {USD: 0, CUP: 0, EUR: 0}, units: [], sellers: [], voids: 0, shifts: [],
+  const r = {count: 0, voided: 0, usd: 0, cash: {USD: 0, CUP: 0, EUR: 0}, change: {USD: 0, CUP: 0, EUR: 0}, units: [], sellers: [], voids: 0, shifts: [], ships: [],
     stock: d.products.map(p => ({name: p.name, stock: p.stock}))};
   const units = new Map(), sellers = new Map();
   d.log.forEach((e, n) => {
@@ -396,6 +402,8 @@ function dayReport(d, day) {
   r.sellers = [...sellers.values()].sort((a, b) => b.usd - a.usd);
   for (const s of shifts(d)) if (s.handover && localDay(s.handover.date) === day)
     r.shifts.push(`${s.name}: efectivo ${diffText(diffCash(s.handover.counted, s.handover.expected))} · mercancía ${stockDiffText(s.handover.stock)}`);
+  for (const s of shipments(d)) if (s.received && localDay(s.received.date) === day)
+    r.ships.push(`nº ${s.no}: ${shipDiff(s.received.items)}`);
   return r;
 }
 const reportLines = (r, withStock) => [
@@ -407,6 +415,7 @@ const reportLines = (r, withStock) => [
   ...(r.units.length ? ['Unidades vendidas:', ...r.units.map(u => `  ${u.name}: ${u.qty}`)] : []),
   ...(r.sellers.length ? ['Por vendedor:', ...r.sellers.map(s => `  ${s.name}: ${s.count} ventas, ${money(s.usd, 'USD')}`)] : []),
   ...(r.shifts.length ? ['Entregas de turno:', ...r.shifts.map(t => '  ' + t)] : []),
+  ...(r.ships && r.ships.length ? ['Envíos recibidos:', ...r.ships.map(t => '  ' + t)] : []),
   ...(withStock && r.stock ? ['Existencias al guardar el cierre:', ...r.stock.map(s => `  ${s.name}: ${s.stock}`)] : [])
 ];
 const lineEl = t => { const e = el('div', t); e.style.whiteSpace = 'pre-wrap'; return e; };
@@ -463,7 +472,7 @@ onSubmit('fMove', () => {
     if (!isInt(stock, 0)) throw new Error('No hay existencia suficiente');
     if (me.role === 'almacenero' && sign !== 1) throw new Error('Tu rol solo registra entradas');
     p.stock = stock; record(d, `${sign > 0 ? 'Entrada' : 'Salida'}: ${qty} × ${p.name}. Motivo: ${note}`);
-  }, null, ['admin', 'almacenero'])) { $('fMove').reset(); say('Movimiento registrado.'); }
+  }, null, ['admin'])) { $('fMove').reset(); say('Movimiento registrado.'); }
 });
 
 onSubmit('fCart', () => {
@@ -503,7 +512,7 @@ function renderPay() {
   else if (!ps.pays.length) info = 'Escribe lo recibido en cada moneda.';
   else if (ps.short) info = `Falta: ${money(Math.round(ps.short), 'USD')}` + (otherCur(ps, ps.short).length ? ` (${otherCur(ps, ps.short).join(' · ')})` : '');
   else info = `Recibido: ${ps.pays.map(p => money(p.amount, p.currency)).join(' + ')}. ` + (ps.change ? `Vuelto: ${money(ps.change.amount, ps.change.currency)}` : 'Sin vuelto.');
-  $('payInfo').textContent = info;
+  $('payInfo').textContent = info; $('payInfo2').textContent = info;
 }
 ['payUSD', 'payCUP', 'payEUR', 'chg'].forEach(id => { $(id).oninput = renderPay; $(id).onchange = renderPay; });
 document.querySelectorAll('#exact button').forEach(b => b.onclick = () => {
@@ -545,6 +554,100 @@ onSubmit('fRate', () => {
   if (commit(d => { d.rates = {CUP, EUR}; record(d, `Tasas por 1 USD: ${CUP} CUP, ${EUR} EUR`); })) say('Tasas guardadas.');
 });
 
+// ---------- Almacén y envíos ----------
+const shipments = d => d.shipments || [];
+const shipDiff = items => stockDiffText(items.map(i => ({name: i.name, counted: i.got, system: i.sent})));
+const SHIPST = {transit: 'En camino', received: 'Recibido', cancelled: 'Cancelado'};
+
+onSubmit('fWIn', () => {
+  const id = $('wProd').value, qty = Number($('wQty').value), sign = Number($('wType').value), note = $('wNote').value.trim();
+  if (!isInt(qty, 1) || !note) return say('Escribe una cantidad entera y el motivo.');
+  if (commit(d => {
+    const p = find(d, id), w = (p.wstock || 0) + sign * qty;
+    if (sign < 0 && me.role !== 'admin') throw new Error('Solo el administrador registra salidas');
+    if (!isInt(w, 0)) throw new Error('No hay existencia suficiente en el almacén');
+    p.wstock = w; record(d, `Almacén: ${sign > 0 ? 'entrada' : 'salida'} de ${qty} × ${p.name}. Motivo: ${note}`);
+  }, null, ['admin', 'almacenero'])) { $('fWIn').reset(); say('Movimiento del almacén registrado.'); }
+});
+
+function shipForm(box) {
+  const ps = db.products.filter(p => (p.wstock || 0) > 0);
+  if (!ps.length) return say('No hay existencias en el almacén. Registra una entrada primero.');
+  inlineForm(box, [...ps.map(p => [`${p.name} (en almacén: ${p.wstock})`, {type: 'number', min: '0', max: String(p.wstock), step: '1', value: '0'}]), ['Observación (opcional)', optional]], 'Enviar', vals => {
+    const qtys = vals.slice(0, ps.length).map(Number), note = vals[ps.length];
+    if (!qtys.every(n => isInt(n, 0)) || !qtys.some(n => n > 0)) return say('Escribe al menos una cantidad entera.');
+    if (commit(d => {
+      const items = [];
+      ps.forEach((p0, i) => {
+        if (qtys[i] <= 0) return;
+        const p = find(d, p0.id);
+        if (qtys[i] > (p.wstock || 0)) throw new Error(`No hay suficiente ${p.name} en el almacén`);
+        p.wstock = (p.wstock || 0) - qtys[i]; items.push({id: p.id, name: p.name, qty: qtys[i]});
+      });
+      d.shipments = shipments(d);
+      const no = d.shipments.length + 1;
+      d.shipments.push({id: newId(), no, date: new Date().toISOString(), by: me.id, byName: me.name, status: 'transit', items, note});
+      record(d, `Envío nº ${no} preparado: ${items.map(i => `${i.qty} × ${i.name}`).join(', ')}${note ? '. Nota: ' + note : ''}`);
+    }, null, ['admin', 'almacenero'])) say('Envío preparado. Quien lo reciba en el local debe confirmarlo.');
+  });
+}
+$('newShip').onclick = () => shipForm($('shipBox'));
+
+function recvShipForm(box, sh) {
+  inlineForm(box, [...sh.items.map(i => [`Unidades recibidas: ${i.name}`, {type: 'number', min: '0', step: '1', value: ''}]), ['Observación (opcional)', optional]], 'Confirmar recepción', vals => {
+    const counts = vals.slice(0, sh.items.length).map(Number), note = vals[sh.items.length];
+    if (!counts.every(n => isInt(n, 0))) return say('Escribe cantidades enteras.');
+    if (commit(d => {
+      const s = shipments(d).find(x => x.id === sh.id);
+      if (!s || s.status !== 'transit') throw new Error('Ese envío ya no está en camino');
+      if (s.by === me.id) throw new Error('No puedes recibir un envío que preparaste tú');
+      const items = s.items.map((it, i) => ({id: it.id, name: it.name, sent: it.qty, got: counts[i]}));
+      for (const it of items) { const p = find(d, it.id); if (!isInt(p.stock + it.got, 0)) throw new Error('Cantidad no válida'); p.stock += it.got; }
+      s.status = 'received'; s.received = {date: new Date().toISOString(), by: me.id, byName: me.name, items, note};
+      record(d, `Envío nº ${s.no} recibido por ${me.name}: ${items.map(i => `${i.got} × ${i.name}`).join(', ')}. Diferencias: ${shipDiff(items)}${note ? '. Nota: ' + note : ''}`);
+    }, null, ['admin', 'cajero'])) say('Envío recibido. Las unidades ya están en el local.');
+  });
+}
+
+function cancelShip(sh) {
+  if (!confirm('¿Cancelar este envío? Las unidades volverán al almacén.')) return;
+  if (commit(d => {
+    const s = shipments(d).find(x => x.id === sh.id);
+    if (!s || s.status !== 'transit') throw new Error('Ese envío ya no está en camino');
+    if (s.by !== me.id && me.role !== 'admin') throw new Error('Solo quien lo preparó puede cancelarlo');
+    for (const it of s.items) { const p = find(d, it.id); p.wstock = (p.wstock || 0) + it.qty; }
+    s.status = 'cancelled';
+    record(d, `Envío nº ${s.no} cancelado. Las unidades volvieron al almacén`);
+  }, null, ['admin', 'almacenero'])) say('Envío cancelado.');
+}
+
+function renderShip() {
+  if (!me) { for (const id of ['wList', 'shipList']) $(id).replaceChildren(); return; }
+  const mk = can('admin', 'almacenero'), seeW = can('admin', 'almacenero', 'fiscal');
+  $('fWIn').hidden = !mk; $('shipNew').hidden = !mk; $('wHead').hidden = !seeW; $('wList').hidden = !seeW;
+  $('wType').options[1].hidden = $('wType').options[1].disabled = !can('admin'); if (!can('admin')) $('wType').value = '1';
+  const sel = $('wProd'), old = sel.value;
+  sel.replaceChildren(...db.products.map(p => { const o = el('option', p.name); o.value = p.id; return o; }));
+  if (db.products.some(p => p.id === old)) sel.value = old;
+  $('wList').replaceChildren(...(seeW ? db.products : []).map(p => card(el('b', p.name), el('div', `Almacén: ${p.wstock || 0} · Local: ${p.stock}`, 'muted'))));
+  $('shipList').replaceChildren(...shipments(db).slice().reverse().slice(0, 30).map(s => {
+    const full = seeW || s.status !== 'transit';
+    const c = card(el('b', `Envío nº ${s.no} · ${SHIPST[s.status]}`), el('div', `${when(s.date)} · preparado por ${s.byName}`, 'muted'),
+      el('div', 'Productos: ' + s.items.map(i => (full ? `${i.qty} × ${i.name}` : i.name)).join(', ')));
+    if (s.note) c.append(el('div', `Nota: ${s.note}`, 'muted'));
+    if (s.received) {
+      const dd = shipDiff(s.received.items);
+      c.append(el('div', `Recibió ${s.received.byName}: ${s.received.items.map(i => `${i.got} × ${i.name}`).join(', ')}`), el('div', `Diferencias: ${dd}`, dd === 'sin diferencias' ? 'muted' : 'low'));
+      if (s.received.note) c.append(el('div', `Nota de recepción: ${s.received.note}`, 'muted'));
+    }
+    if (s.status === 'transit') {
+      if (can('admin', 'cajero') && s.by !== me.id) c.append(button('Recibir envío', b => recvShipForm(b, s)));
+      if (can('admin', 'almacenero') && (s.by === me.id || can('admin'))) c.append(button('Cancelar envío', () => cancelShip(s)));
+    }
+    return c;
+  }));
+}
+
 // ---------- Datos de prueba y borrado total ----------
 function renderTest() {
   $('testBanner').hidden = !(me && db.testData);
@@ -563,7 +666,7 @@ $('loadTest').onclick = async () => {
       for (const u of users) if (d.users.some(x => x.name.toLowerCase() === u.name.toLowerCase())) throw new Error(`Ya existe el usuario ${u.name}`);
       d.users.push(...users);
       if (d.rates.CUP === null && d.rates.EUR === null) d.rates = {CUP: 100, EUR: 0.9};
-      d.products.push({id: newId(), name: 'PRUEBA A', price: 250, stock: 20}, {id: newId(), name: 'PRUEBA B', price: 100, stock: 20});
+      d.products.push({id: newId(), name: 'PRUEBA A', price: 250, stock: 20, wstock: 30}, {id: newId(), name: 'PRUEBA B', price: 100, stock: 20, wstock: 30});
       d.testData = true;
       record(d, 'Datos de prueba cargados (usuarios caja1, caja2, alma y fisca con la contraseña prueba123)');
     })) say('Datos de prueba cargados. Los usuarios de prueba usan la contraseña prueba123.');

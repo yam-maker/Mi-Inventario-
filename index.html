@@ -43,20 +43,28 @@ section{display:none}section.on{display:block}
 <label>Recibido en USD<input id="payUSD" type="number" min="0" step="0.01" inputmode="decimal"></label>
 <label>Recibido en CUP<input id="payCUP" type="number" min="0" step="0.01" inputmode="decimal"></label>
 <label>Recibido en EUR<input id="payEUR" type="number" min="0" step="0.01" inputmode="decimal"></label>
-<label>Vuelto en<select id="chg"><option>USD</option><option>CUP</option><option>EUR</option></select></label><button id="sell">Confirmar venta</button></div></section>
+<label>Vuelto en<select id="chg"><option>USD</option><option>CUP</option><option>EUR</option></select></label><p id="payInfo2" class="muted" style="margin:10px 0;font-weight:600"></p><button id="sell">Confirmar venta</button></div></section>
 <section id="turnos"><h1>Turnos</h1><div id="shiftStatus"></div><h2>Historial de turnos</h2><div id="shiftList"></div></section>
 <section id="cierre"><h1>Cierre del día</h1>
 <div class="card"><label>Día<input id="cDay" type="date"></label><p class="muted">El cierre guarda una copia del informe de ese día. No impide seguir vendiendo.</p></div><div id="cBody"></div></section>
-<section id="inv"><h1>Inventario</h1>
+<section id="envios"><h1>Almacén y envíos</h1>
+<form id="fWIn" class="card"><h2>Movimiento del almacén</h2><label>Producto<select id="wProd" required></select></label>
+<label>Tipo<select id="wType"><option value="1">Entrada (compra o devolución)</option><option value="-1">Salida (merma, rotura u otra)</option></select></label>
+<label>Cantidad<input id="wQty" type="number" min="1" step="1" required></label>
+<label>Motivo<input id="wNote" required maxlength="120"></label><button>Registrar</button></form>
+<div class="card" id="shipNew"><h2>Nuevo envío al local</h2><p class="muted">Las unidades salen del almacén y llegan al local cuando alguien confirma la recepción.</p><button id="newShip" type="button">Preparar envío</button><div id="shipBox"></div></div>
+<h2 id="wHead">Existencias del almacén</h2><div id="wList"></div>
+<h2>Envíos</h2><div id="shipList"></div></section>
+<section id="inv"><h1>Inventario del local</h1>
 <form id="fProd" class="card"><h2>Nuevo producto</h2><label>Nombre<input id="pName" required maxlength="80"></label>
 <label>Precio de venta (USD)<input id="pPrice" type="number" min="0.01" step="0.01" required></label>
 <label>Existencia inicial<input id="pStock" type="number" min="0" step="1" value="0" required></label><button>Guardar producto</button></form>
-<form id="fMove" class="card"><h2>Entrada o salida</h2><label>Producto<select id="mProd" required></select></label>
+<form id="fMove" class="card"><h2>Ajuste de existencias del local</h2><label>Producto<select id="mProd" required></select></label>
 <label>Tipo<select id="mType"><option value="1">Entrada</option><option value="-1">Salida (merma, rotura u otra)</option></select></label>
 <label>Cantidad<input id="mQty" type="number" min="1" step="1" required></label>
 <label>Motivo<input id="mNote" required maxlength="120"></label><button>Registrar</button></form>
 <div id="list"></div></section>
-<section id="hist"><h1>Historial <small class="muted">v6</small></h1>
+<section id="hist"><h1>Historial <small class="muted">v7</small></h1>
 <form id="fObs" class="card" hidden><label>Conteo u observación<input id="obs" required maxlength="200"></label><button>Registrar observación</button></form><p class="muted">Los 100 registros más recientes. La copia de seguridad los incluye todos.</p><div id="log"></div></section>
 <section id="aj"><h1>Ajustes</h1>
 <div class="card"><div id="who"></div><button id="logout" class="alt" type="button" style="margin-top:10px">Cerrar sesión</button></div>
@@ -66,14 +74,14 @@ section{display:none}section.on{display:block}
 <form id="fRate" class="card"><h2>Tasas de cambio</h2><label>CUP por 1 USD<input id="rCUP" type="number" min="0.0001" step="0.0001" required></label>
 <label>EUR por 1 USD<input id="rEUR" type="number" min="0.0001" step="0.0001" required></label><button>Guardar tasas</button></form>
 <div class="card"><h2>Datos de prueba</h2>
-<p class="muted">Crea cuatro usuarios de práctica (caja1, caja2, alma y fisca, con la contraseña prueba123) y los productos PRUEBA A y PRUEBA B. Solo se puede si la app aún no tiene productos, turnos ni ventas. Bórralos antes del uso real.</p>
+<p class="muted">Crea cuatro usuarios de práctica (caja1, caja2, alma y fisca, con la contraseña prueba123) y los productos PRUEBA A y PRUEBA B (20 unidades en el local y 30 en el almacén). Solo se puede si la app aún no tiene productos, turnos ni ventas. Bórralos antes del uso real.</p>
 <button id="loadTest" type="button">Cargar datos de prueba</button>
 <p class="muted" style="margin-top:16px">Para empezar de cero se borran usuarios, productos, ventas, turnos y cierres de este teléfono. No se puede deshacer.</p>
 <button id="wipe" class="alt" type="button">Borrar todos los datos…</button><div id="wipeBox"></div></div>
 <div class="card"><h2>Copia de seguridad</h2><p class="muted">Guárdala también fuera de este teléfono.</p><button id="exp">Descargar copia</button>
 <label style="margin-top:16px">Restaurar desde un archivo<input id="imp" type="file" accept=".json,application/json" style="padding:10px"></label></div></div></section>
 </main>
-<nav><button data-t="venta" aria-current="page">Vender</button><button data-t="turnos">Turnos</button><button data-t="cierre">Cierre</button><button data-t="inv">Inventario</button><button data-t="hist">Historial</button><button data-t="aj">Ajustes</button></nav>
+<nav><button data-t="venta" aria-current="page">Vender</button><button data-t="turnos">Turnos</button><button data-t="cierre">Cierre</button><button data-t="envios">Envíos</button><button data-t="inv">Stock</button><button data-t="hist">Historial</button><button data-t="aj">Ajustes</button></nav>
 <script src="app.js"></script>
 </body>
 </html>
