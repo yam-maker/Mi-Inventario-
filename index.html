@@ -58,13 +58,14 @@ section{display:none}section.on{display:block}
 <section id="inv"><h1>Inventario del local</h1>
 <form id="fProd" class="card"><h2>Nuevo producto</h2><label>Nombre<input id="pName" required maxlength="80"></label>
 <label>Precio de venta (USD)<input id="pPrice" type="number" min="0.01" step="0.01" required></label>
+<label>Costo por unidad (USD, opcional)<input id="pCost" type="number" min="0" step="0.01"></label>
 <label>Existencia inicial<input id="pStock" type="number" min="0" step="1" value="0" required></label><button>Guardar producto</button></form>
 <form id="fMove" class="card"><h2>Ajuste de existencias del local</h2><label>Producto<select id="mProd" required></select></label>
 <label>Tipo<select id="mType"><option value="1">Entrada</option><option value="-1">Salida (merma, rotura u otra)</option></select></label>
 <label>Cantidad<input id="mQty" type="number" min="1" step="1" required></label>
 <label>Motivo<input id="mNote" required maxlength="120"></label><button>Registrar</button></form>
-<div id="list"></div></section>
-<section id="hist"><h1>Historial <small class="muted">v7</small></h1>
+<div id="invValue"></div><div id="list"></div></section>
+<section id="hist"><h1>Historial <small class="muted">v8</small></h1>
 <form id="fObs" class="card" hidden><label>Conteo u observación<input id="obs" required maxlength="200"></label><button>Registrar observación</button></form><p class="muted">Los 100 registros más recientes. La copia de seguridad los incluye todos.</p><div id="log"></div></section>
 <section id="aj"><h1>Ajustes</h1>
 <div class="card"><div id="who"></div><button id="logout" class="alt" type="button" style="margin-top:10px">Cerrar sesión</button></div>
@@ -74,7 +75,7 @@ section{display:none}section.on{display:block}
 <form id="fRate" class="card"><h2>Tasas de cambio</h2><label>CUP por 1 USD<input id="rCUP" type="number" min="0.0001" step="0.0001" required></label>
 <label>EUR por 1 USD<input id="rEUR" type="number" min="0.0001" step="0.0001" required></label><button>Guardar tasas</button></form>
 <div class="card"><h2>Datos de prueba</h2>
-<p class="muted">Crea cuatro usuarios de práctica (caja1, caja2, alma y fisca, con la contraseña prueba123) y los productos PRUEBA A y PRUEBA B (20 unidades en el local y 30 en el almacén). Solo se puede si la app aún no tiene productos, turnos ni ventas. Bórralos antes del uso real.</p>
+<p class="muted">Crea cuatro usuarios de práctica (caja1, caja2, alma y fisca, con la contraseña prueba123) y los productos PRUEBA A y PRUEBA B (20 unidades en el local y 30 en el almacén, con costos de prueba). Solo se puede si la app aún no tiene productos, turnos ni ventas. Bórralos antes del uso real.</p>
 <button id="loadTest" type="button">Cargar datos de prueba</button>
 <p class="muted" style="margin-top:16px">Para empezar de cero se borran usuarios, productos, ventas, turnos y cierres de este teléfono. No se puede deshacer.</p>
 <button id="wipe" class="alt" type="button">Borrar todos los datos…</button><div id="wipeBox"></div></div>

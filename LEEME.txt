@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 7 (de prueba): almacén y envíos al local
+MI INVENTARIO - versión 8 (de prueba): costos y ganancias
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -16,7 +16,7 @@ DATOS
 
 TODAVÍA NO INCLUYE
 Permisos configurables,
-sincronización, costos y ganancias,
+sincronización,
 ni borrado de productos.
 
 TURNOS
@@ -41,3 +41,10 @@ ALMACÉN Y ENVÍOS
 - El almacenero registra entradas al almacén y prepara envíos. Las unidades salen del almacén y quedan "en camino".
 - En el local, un cajero o el administrador (no quien preparó el envío) cuenta lo que llegó y confirma. Solo entonces suman al local.
 - Las diferencias entre lo enviado y lo recibido quedan registradas; la app no las corrige sola.
+
+COSTOS Y GANANCIAS
+- El administrador puede poner un costo por unidad (en USD) al crear o editar un producto.
+- Solo el administrador y el fiscalizador ven costos, ganancias y el valor del inventario.
+- Cada venta guarda el costo que tenía el producto en ese momento. Cambiar un costo no altera las ventas anteriores.
+- Las ventas anteriores a esta versión y los productos sin costo no entran en el cálculo de la ganancia; el informe lo avisa.
+- La ganancia es una estimación: no incluye gastos como alquiler, salarios o transporte.
