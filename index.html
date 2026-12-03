@@ -58,15 +58,16 @@ section{display:none}section.on{display:block}
 <h2>Envíos</h2><div id="shipList"></div></section>
 <section id="inv"><h1>Inventario del local</h1>
 <form id="fProd" class="card"><h2>Nuevo producto</h2><label>Nombre<input id="pName" required maxlength="80"></label>
-<label>Precio de venta (USD)<input id="pPrice" type="number" min="0.01" step="0.01" required></label>
-<label>Costo por unidad (USD, opcional)<input id="pCost" type="number" min="0" step="0.01"></label>
+<label>Moneda en que escribes el precio y el costo<select id="pCur"><option>USD</option><option>CUP</option><option>EUR</option></select></label>
+<label>Precio de venta<input id="pPrice" type="number" min="0.01" step="0.01" required></label>
+<label>Costo por unidad (opcional)<input id="pCost" type="number" min="0" step="0.01"></label>
 <label>Existencia inicial<input id="pStock" type="number" min="0" step="1" value="0" required></label><button>Guardar producto</button></form>
 <form id="fMove" class="card"><h2>Ajuste de existencias del local</h2><label>Producto<select id="mProd" required></select></label>
 <label>Tipo<select id="mType"><option value="1">Entrada</option><option value="-1">Salida (merma, rotura u otra)</option></select></label>
 <label>Cantidad<input id="mQty" type="number" min="1" step="1" required></label>
 <label>Motivo<input id="mNote" required maxlength="120"></label><button>Registrar</button></form>
 <div id="invValue"></div><div id="list"></div></section>
-<section id="hist"><h1>Historial <small class="muted">v9</small></h1>
+<section id="hist"><h1>Historial <small class="muted">v10</small></h1>
 <form id="fObs" class="card" hidden><label>Conteo u observación<input id="obs" required maxlength="200"></label><button>Registrar observación</button></form><p class="muted">Los 100 registros más recientes. La copia de seguridad los incluye todos.</p><div id="log"></div></section>
 <section id="aj"><h1>Ajustes</h1>
 <div class="card"><div id="who"></div><button id="logout" class="alt" type="button" style="margin-top:10px">Cerrar sesión</button></div>

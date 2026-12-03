@@ -101,6 +101,7 @@ function el(tag, text, cls) { const e = document.createElement(tag); if (text !=
 function card(...children) { const c = el('div', undefined, 'card'); c.append(...children); return c; }
 
 function render() {
+  if (!$('pCur').dataset.init && db.rates && db.rates.CUP > 0) { $('pCur').value = 'CUP'; $('pCur').dataset.init = '1'; }
   for (const id of ['sProd', 'mProd']) {
     const s = $(id), old = s.value;
     s.replaceChildren(...db.products.map(p => { const o = el('option', `${p.name} (quedan ${p.stock})`); o.value = p.id; return o; }));
@@ -148,7 +149,8 @@ function inlineForm(box, fields, okText, onOk) {
   if (box.querySelector('form')) return;
   const f = el('form'); f.style.marginTop = '12px';
   const inputs = fields.map(([text, attrs]) => {
-    const label = el('label', text), input = el('input'); Object.assign(input, {required: true}, attrs);
+    const label = el('label', text), input = el(attrs.select ? 'select' : 'input');
+    if (attrs.select) { attrs.select.forEach(o => input.append(el('option', o))); Object.assign(input, {value: attrs.value}); } else Object.assign(input, {required: true}, attrs);
     label.append(input); f.append(label); return input;
   });
   const row = el('div', undefined, 'row'), cancel = el('button', 'Cancelar', 'alt');
@@ -156,17 +158,30 @@ function inlineForm(box, fields, okText, onOk) {
   row.append(el('button', okText), cancel); f.append(row);
   f.onsubmit = e => { e.preventDefault(); onOk(inputs.map(i => i.value.trim())); };
   box.append(f);
+  return f;
 }
 
 const centsOrUndef = text => (text === '' ? undefined : Math.round(Number(text) * 100));
+// Convierte lo escrito en la moneda elegida a centavos de USD (NaN si falta la tasa)
+const toUSD = (text, cur) => {
+  if (text === '') return undefined;
+  const n = Number(text), r = cur === 'USD' ? 1 : db.rates[cur];
+  return r > 0 ? Math.round(n * 100 / r) : NaN;
+};
+const fromUSD = (cents, cur) => (cur === 'USD' ? cents / 100 : cents * db.rates[cur] / 100).toFixed(2);
+const defCur = () => (db.rates.CUP > 0 ? 'CUP' : 'USD');
 const cstr = c => (c === undefined ? '' : `, costo ${dual(c)}`);
 function editForm(box, old) {
-  inlineForm(box, [
+  const cur0 = defCur();
+  const f = inlineForm(box, [
     ['Nombre', {value: old.name, maxLength: 80}],
-    ['Precio de venta (USD)', {type: 'number', min: '0.01', step: '0.01', value: (old.price / 100).toFixed(2)}],
-    ['Costo por unidad (USD, opcional)', {required: false, type: 'number', min: '0', step: '0.01', value: old.cost === undefined ? '' : (old.cost / 100).toFixed(2)}]
-  ], 'Guardar cambios', ([name, text, costText]) => {
-    const price = Math.round(Number(text) * 100), cost = centsOrUndef(costText);
+    ['Moneda en que escribes el precio y el costo', {select: ['USD', 'CUP', 'EUR'], value: cur0}],
+    ['Precio de venta', {type: 'number', min: '0.01', step: '0.01', value: fromUSD(old.price, cur0)}],
+    ['Costo por unidad (opcional)', {required: false, type: 'number', min: '0', step: '0.01', value: old.cost === undefined ? '' : fromUSD(old.cost, cur0)}]
+  ], 'Guardar cambios', ([name, cur, text, costText]) => {
+    if (cur !== 'USD' && !(db.rates[cur] > 0)) return say(`Falta la tasa de ${cur} (en Ajustes).`);
+    const price = text === fromUSD(old.price, cur) ? old.price : toUSD(text, cur);
+    const cost = old.cost !== undefined && costText === fromUSD(old.cost, cur) ? old.cost : toUSD(costText, cur);
     if (!name || !isInt(price, 1) || (cost !== undefined && !isInt(cost, 0))) return say('Revisa el nombre, el precio y el costo.');
     if (name === old.name && price === old.price && cost === old.cost) return say('No hiciste cambios.');
     if (commit(d => {
@@ -177,6 +192,13 @@ function editForm(box, old) {
       record(d, `Producto editado: ${old.name}, ${dual(old.price)}${cstr(old.cost)} → ${name}, ${dual(price)}${cstr(cost)}`);
     })) say('Cambios guardados.');
   });
+  if (f) {
+    const sel = f.querySelector('select'), ins = f.querySelectorAll('input');
+    sel.onchange = () => {
+      if (sel.value !== 'USD' && !(db.rates[sel.value] > 0)) { say(`Falta la tasa de ${sel.value} (en Ajustes).`); sel.value = 'USD'; }
+      ins[1].value = fromUSD(old.price, sel.value); ins[2].value = old.cost === undefined ? '' : fromUSD(old.cost, sel.value);
+    };
+  }
 }
 // La venta original no se modifica: la anulación es un registro nuevo.
 const isVoided = (d, n) => d.log.some(e => e.void && e.void.ref === n);
@@ -472,13 +494,14 @@ $('cDay').onchange = renderCierre;
 function onSubmit(id, fn) { $(id).onsubmit = e => { e.preventDefault(); fn(); }; }
 
 onSubmit('fProd', () => {
-  const name = $('pName').value.trim(), price = Math.round(Number($('pPrice').value) * 100), stock = Number($('pStock').value), cost = centsOrUndef($('pCost').value.trim());
+  const name = $('pName').value.trim(), cur = $('pCur').value, price = toUSD($('pPrice').value.trim(), cur), stock = Number($('pStock').value), cost = toUSD($('pCost').value.trim(), cur);
+  if (cur !== 'USD' && !(db.rates[cur] > 0)) return say(`Falta la tasa de ${cur} (en Ajustes).`);
   if (!name || !isInt(price, 1) || !isInt(stock, 0) || (cost !== undefined && !isInt(cost, 0))) return say('Revisa los datos del producto.');
   if (commit(d => {
     if (d.products.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
     d.products.push({id: newId(), name, price, stock, ...(cost !== undefined ? {cost} : {})});
     record(d, `Producto creado: ${name}, ${dual(price)}${cstr(cost)}, existencia ${stock}`);
-  })) { $('fProd').reset(); say('Producto guardado.'); }
+  })) { $('fProd').reset(); $('pCur').value = cur; say('Producto guardado.'); }
 });
 
 onSubmit('fMove', () => {
