@@ -268,6 +268,7 @@ function show(tab) {
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
   document.querySelectorAll('nav button').forEach(x => x.dataset.t === tab ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
   scrollTo(0, 0);
+  if (me && TABS[me.role].includes(tab)) renderHelp(tab);
 }
 function logout() {
   me = null; cart = [];
@@ -780,6 +781,60 @@ $('exp').onclick = () => {
   a.download = 'copia-inventario-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json';
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+// ---------- Ayuda de primera vez ----------
+// La primera vez que alguien abre una pantalla, ve una explicación abierta. Después queda un botón para volver a verla.
+const HELPKEY = 'miInventario.help';
+function helpSeen() { try { return JSON.parse(localStorage.getItem(HELPKEY) || '{}'); } catch (e) { return {}; } }
+function helpSave(o) { try { localStorage.setItem(HELPKEY, JSON.stringify(o)); } catch (e) {} }
+const HELP_TITLES = {venta: 'Cómo se vende', turnos: 'Cómo funcionan los turnos', cierre: 'Cómo funciona el cierre del día', envios: 'Cómo funciona el almacén y los envíos', inv: 'Cómo funciona el inventario', hist: 'Cómo funciona el historial', aj: 'Cómo funcionan los ajustes'};
+function helpLines(tab, role) {
+  const seller = role === 'admin' || role === 'cajero', adm = role === 'admin';
+  const H = {
+    venta: seller ? ['Aquí registras cada venta. Para vender necesitas un turno abierto a tu nombre: se abre en la pestaña Turnos.',
+      'Paso a paso: 1) elige el producto y la cantidad y toca Añadir. 2) Escribe lo que te entrega el cliente en cada moneda (puedes combinar USD, CUP y EUR) o toca uno de los botones Exacto. 3) Si hay vuelto, elige en qué moneda lo das. 4) Toca Confirmar venta.',
+      'La app te dice cuánto falta o cuánto debes dar de vuelto. Una venta confirmada no se puede editar: si hubo un error, ' + (adm ? 'puedes anularla en Historial.' : 'pide la anulación en Historial.')] : [],
+    turnos: seller ? ['Aquí se abre, se entrega y se recibe el turno. Solo hay un turno activo a la vez.',
+      'Iniciar turno: escribes el efectivo con que empiezas en cada moneda. Entregar turno: cuentas el efectivo y las unidades de cada producto, y la app guarda la diferencia con lo que esperaba. Recibir turno: cuentas el efectivo que te dan y empieza tu turno.',
+      'Si la entrega viene de otro móvil, primero recibe su archivo en Ajustes → Recibir datos de otro móvil.'] : ['Aquí ves los turnos: quién los abrió, el efectivo esperado y el contado, y las diferencias de efectivo y de mercancía al entregarlos. Es solo de lectura.'],
+    cierre: adm ? ['Aquí ves el informe de un día: ventas, total, costo y ganancia estimada, efectivo por moneda, vuelto, anulaciones, unidades vendidas y entregas de turno.',
+      'Toca Guardar cierre de este día para dejarlo guardado. Solo se puede una vez por día y no se borra. También puedes descargar el informe como archivo de texto.'] : ['Aquí ves el informe de cada día y los cierres guardados por el administrador. Puedes descargarlos como archivo de texto.'],
+    envios: adm ? ['Aquí manejas el almacén: registras entradas y salidas, preparas envíos al local y recibes los que llegan.',
+      'Preparar envío: escribes cuántas unidades de cada producto salen del almacén. Queda En camino hasta que alguien en el local cuente lo que llegó. Lo que llegó se suma al local y se guarda la diferencia.']
+      : role === 'almacenero' ? ['Aquí registras las entradas de mercancía al almacén y preparas los envíos al local.',
+      'Preparar envío: escribes cuántas unidades de cada producto salen. Queda En camino hasta que alguien en el local cuente lo que llegó. Puedes cancelarlo mientras esté en camino.']
+      : role === 'cajero' ? ['Aquí ves los envíos que vienen del almacén. Cuando llegue uno, toca Recibir envío, cuenta las unidades que llegaron y confirma.',
+      'Lo que llegó se suma al local y se guarda la diferencia con lo que dijeron que enviaban.'] : ['Aquí ves las existencias del almacén y los envíos con sus diferencias. Es solo de lectura.'],
+    inv: adm ? ['Aquí manejas los productos del local. Nuevo producto: nombre, precio, costo (opcional) y existencia inicial. Puedes escribir el precio y el costo en CUP, USD o EUR.',
+      'Ajuste de existencias: entradas o salidas con su motivo. Editar cambia el nombre, el precio y el costo. Aquí ves el costo, la ganancia por unidad y el valor del inventario. La app avisa cuando quedan 5 o menos.']
+      : role === 'fiscal' ? ['Aquí ves las existencias del local y del almacén, los costos, la ganancia por unidad y el valor del inventario. Es solo de lectura.']
+      : ['Aquí ves cuántas unidades hay de cada producto' + (role === 'almacenero' ? ', en el local y en el almacén' : ' en el local') + '. Cuando quedan 5 o menos, la app lo avisa.'],
+    hist: role === 'fiscal' ? ['Aquí está el registro de todo lo que ocurre en la app y no se puede borrar. Puedes añadir una observación o un conteo con el formulario de arriba.']
+      : adm ? ['Aquí está el registro de todo lo que ocurre en la app y no se puede borrar. Para anular una venta, toca Anular venta e indica el motivo: la mercancía vuelve al inventario. Si un cajero pidió la anulación, la verás marcada.']
+      : role === 'cajero' ? ['Aquí ves solo tus propios movimientos. Si una venta tuya tuvo un error, toca Pedir anulación e indica el motivo. El administrador decide.'] : ['Aquí ves solo tus propios movimientos.'],
+    aj: ['Aquí cierras sesión y sincronizas con otros móviles. Enviar mis datos manda un archivo con todo lo de este móvil; Recibir datos de otro móvil lo junta con lo que ya tienes. Sincroniza al empezar y al terminar el día.']
+  };
+  const out = H[tab] || [];
+  if (tab === 'aj' && adm) out.push('Como administrador también creas usuarios, guardas las tasas de cambio, descargas copias de seguridad y puedes borrar todos los datos.');
+  return out;
+}
+function renderHelp(tab) {
+  const sec = document.getElementById(tab); if (!sec || !me) return;
+  const old = sec.querySelector(':scope > .help'); if (old) old.remove();
+  const lines = helpLines(tab, me.role); if (!lines.length) return;
+  const seen = helpSeen(), mine = seen[me.id] || {}, first = !mine[tab];
+  if (first) { mine[tab] = 1; seen[me.id] = mine; helpSave(seen); }
+  const box = el('div', undefined, 'card help'), body = el('div'), toggle = el('button', 'ℹ Cómo funciona esta pantalla', 'alt hb');
+  toggle.type = 'button'; toggle.style.marginTop = '0';
+  lines.forEach(t => body.append(el('p', t)));
+  const ok = el('button', 'Entendido', 'hb'); ok.type = 'button'; ok.onclick = () => { body.hidden = true; };
+  body.append(ok); body.hidden = !first;
+  toggle.onclick = () => { body.hidden = !body.hidden; };
+  box.append(el('b', HELP_TITLES[tab]), el('div', undefined), toggle, body);
+  box.children[1].style.height = '8px';
+  sec.querySelector('h1').after(box);
+}
+$('helpReset').onclick = () => { if (!me) return; const o = helpSeen(); delete o[me.id]; helpSave(o); say('Las ayudas se mostrarán otra vez, abiertas, la próxima vez que abras cada pantalla.'); };
+
 // ---------- Sincronización sin servidor ----------
 // Cada móvil guarda todo. Un paquete es una copia completa; al recibirlo se UNE con lo local:
 // el registro se une por identificador, las existencias se recalculan sumando diferencias,
