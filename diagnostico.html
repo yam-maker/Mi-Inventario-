@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prueba de conexión</title>
+<style>
+body{margin:0;padding:20px 16px 40px;background:#12102B;color:#F5F4FF;font-family:system-ui,sans-serif;max-width:560px;margin-inline:auto}
+h1{font-size:24px;margin:0 0 6px}p{color:#B9B6DD;font-size:14px}
+button{min-height:48px;border:0;border-radius:14px;padding:8px 18px;background:#C6F45D;color:#12102B;font-weight:700;font-size:16px;margin:6px 6px 6px 0}
+.row{display:flex;justify-content:space-between;gap:10px;background:#1E1B42;border-radius:12px;padding:12px 14px;margin:8px 0;font-size:15px}
+.ok{color:#C6F45D}.no{color:#FF9B8A}.wait{color:#B9B6DD}
+pre{white-space:pre-wrap;background:#1E1B42;border-radius:12px;padding:12px;font-size:13px}
+</style></head><body>
+<h1>Prueba de conexión</h1>
+<p>Comprueba qué servicios de internet abren desde tu móvil. Hazla con tus datos o tu Wi-Fi normal, sin VPN. Dura menos de 30 segundos.</p>
+<button id="go">Empezar prueba</button><button id="copy" style="background:#37327A;color:#fff" hidden>Copiar resultado</button>
+<div id="list"></div><pre id="sum" hidden></pre>
+<script>
+const T = [
+ ['Tu propia app (control)', location.origin + '/'],
+ ['GitHub', 'https://github.com/'],
+ ['Firebase (web)', 'https://firebase.google.com/'],
+ ['Firebase (base de datos)', 'https://firestore.googleapis.com/'],
+ ['Firebase (acceso de usuarios)', 'https://identitytoolkit.googleapis.com/'],
+ ['Supabase (web)', 'https://supabase.com/'],
+ ['Supabase (proyectos)', 'https://supabase.co/'],
+ ['Cloudflare (web)', 'https://www.cloudflare.com/'],
+ ['Cloudflare (panel)', 'https://dash.cloudflare.com/'],
+ ['Cloudflare Workers', 'https://workers.dev/'],
+ ['Appwrite', 'https://cloud.appwrite.io/'],
+ ['Deno Deploy', 'https://deno.com/'],
+ ['Turso', 'https://turso.tech/'],
+ ['MongoDB Atlas', 'https://www.mongodb.com/'],
+ ['PocketHost', 'https://pockethost.io/'],
+ ['Ably (tiempo real)', 'https://ably.com/'],
+ ['Pusher (tiempo real)', 'https://pusher.com/']
+];
+const list = document.getElementById('list'), sum = document.getElementById('sum');
+const probe = async url => {
+  const t0 = performance.now(), ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 9000);
+  try { await fetch(url + (url.includes('?') ? '&' : '?') + 'x=' + Date.now(), {mode: 'no-cors', cache: 'no-store', signal: ctl.signal}); clearTimeout(timer); return {ok: true, ms: Math.round(performance.now() - t0)}; }
+  catch (e) { clearTimeout(timer); return {ok: false, ms: Math.round(performance.now() - t0)}; }
+};
+document.getElementById('go').onclick = async () => {
+  list.replaceChildren(); sum.hidden = true; document.getElementById('copy').hidden = true;
+  const rows = T.map(([n]) => { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = '<span></span><b class="wait">esperando…</b>'; r.firstChild.textContent = n; list.append(r); return r; });
+  const out = [];
+  await Promise.all(T.map(async ([n, u], i) => {
+    const b = rows[i].lastChild; b.textContent = 'probando…';
+    const r = await probe(u); out[i] = `${r.ok ? 'ABRE   ' : 'NO ABRE'} ${n}${r.ok ? ' (' + r.ms + ' ms)' : ''}`;
+    b.className = r.ok ? 'ok' : 'no'; b.textContent = r.ok ? 'abre · ' + r.ms + ' ms' : 'no abre';
+  }));
+  sum.textContent = 'Resultado de la prueba de conexión\n' + out.join('\n'); sum.hidden = false;
+  const c = document.getElementById('copy'); c.hidden = false;
+  c.onclick = async () => { try { await navigator.clipboard.writeText(sum.textContent); c.textContent = 'Copiado'; } catch (e) { c.textContent = 'Selecciona el texto y cópialo'; } };
+};
+</script></body></html>
