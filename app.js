@@ -90,6 +90,9 @@ function commit(change, restoring, roles = ['admin']) {
 }
 const record = (d, text, extra) => d.log.push({date: new Date().toISOString(), text: me ? `${text} · Por: ${me.name}` : text, ...(me ? {by: me.id} : {}), ...extra});
 const money = (cents, cur) => (cents / 100).toFixed(2) + ' ' + cur;
+const dualC = (usd, cup) => Number.isSafeInteger(cup) && cup > 0 ? `${money(cup, 'CUP')} (≈ ${money(usd, 'USD')})` : money(usd, 'USD');
+const dual = (usd, rc = db && db.rates && db.rates.CUP) => rc > 0 ? dualC(usd, Math.round(usd * rc)) : money(usd, 'USD');
+const signedD = v => (v > 0 ? '+' : v < 0 ? '−' : '') + dual(Math.abs(v));
 const find = (d, id) => { const p = d.products.find(x => x.id === id); if (!p) throw new Error('El producto no existe'); return p; };
 const rate = (d, cur) => cur === 'USD' ? 1 : d.rates[cur];
 const totalUSD = () => cart.reduce((s, i) => s + i.price * i.qty, 0);
@@ -103,15 +106,15 @@ function render() {
     s.replaceChildren(...db.products.map(p => { const o = el('option', `${p.name} (quedan ${p.stock})`); o.value = p.id; return o; }));
     if (db.products.some(p => p.id === old)) s.value = old;
   }
-  $('list').replaceChildren(...db.products.map(p => card(el('b', p.name), el('div', money(p.price, 'USD')),
+  $('list').replaceChildren(...db.products.map(p => card(el('b', p.name), el('div', dual(p.price)),
     el('div', `En el local: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
     ...(can('admin', 'almacenero', 'fiscal') ? [el('div', `Almacén: ${p.wstock || 0}`, 'muted')] : []),
-    ...(can('admin', 'fiscal') ? [el('div', p.cost === undefined ? 'Costo: sin registrar' : `Costo: ${money(p.cost, 'USD')} · Ganancia por unidad: ${signed(p.price - p.cost, 'USD')}`, p.cost === undefined ? 'low' : 'muted')] : []),
+    ...(can('admin', 'fiscal') ? [el('div', p.cost === undefined ? 'Costo: sin registrar' : `Costo: ${dual(p.cost)} · Ganancia por unidad: ${signedD(p.price - p.cost)}`, p.cost === undefined ? 'low' : 'muted')] : []),
     ...(can('admin') ? [button('Editar', c => editForm(c, p))] : []))));
   if (!db.products.length) $('list').append(el('p', 'Aún no hay productos. Añade el primero arriba.', 'muted'));
   $('cart').replaceChildren(...cart.map((i, n) => {
     const b = el('button', 'Quitar', 'alt'); b.type = 'button'; b.onclick = () => { cart.splice(n, 1); render(); };
-    const row = el('div', undefined, 'row'); row.append(el('span', `${i.qty} × ${i.name} = ${money(i.price * i.qty, 'USD')}`), b); return card(row);
+    const row = el('div', undefined, 'row'); row.append(el('span', `${i.qty} × ${i.name} = ${dual(i.price * i.qty)}`), b); return card(row);
   }));
   renderPay();
   $('log').replaceChildren(...db.log.map((e, n) => ({e, n})).filter(({e}) => can('admin', 'fiscal') || (!!me && e.by === me.id)).slice(-100).reverse().map(({e, n}) => {
@@ -156,7 +159,7 @@ function inlineForm(box, fields, okText, onOk) {
 }
 
 const centsOrUndef = text => (text === '' ? undefined : Math.round(Number(text) * 100));
-const cstr = c => (c === undefined ? '' : `, costo ${money(c, 'USD')}`);
+const cstr = c => (c === undefined ? '' : `, costo ${dual(c)}`);
 function editForm(box, old) {
   inlineForm(box, [
     ['Nombre', {value: old.name, maxLength: 80}],
@@ -171,7 +174,7 @@ function editForm(box, old) {
       if (p.name !== old.name || p.price !== old.price || p.cost !== old.cost) throw new Error('El producto cambió. Vuelve a abrir la app');
       if (d.products.some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
       p.name = name; p.price = price; if (cost === undefined) delete p.cost; else p.cost = cost;
-      record(d, `Producto editado: ${old.name}, ${money(old.price, 'USD')}${cstr(old.cost)} → ${name}, ${money(price, 'USD')}${cstr(cost)}`);
+      record(d, `Producto editado: ${old.name}, ${dual(old.price)}${cstr(old.cost)} → ${name}, ${dual(price)}${cstr(cost)}`);
     })) say('Cambios guardados.');
   });
 }
@@ -192,7 +195,7 @@ function voidForm(box, n, date) {
         if (!isInt(p.stock + i.qty, 0)) throw new Error('Cantidad no válida');
         p.stock += i.qty;
       }
-      record(d, `Anulación de la venta del ${new Date(date).toLocaleString('es')} (${money(e.sale.total, e.sale.currency)}). Motivo: ${reason}`, {void: {ref: n}});
+      record(d, `Anulación de la venta del ${new Date(date).toLocaleString('es')} (${e.sale.currency === 'USD' ? dual(e.sale.total, e.sale.rates && e.sale.rates.CUP) : money(e.sale.total, e.sale.currency)}). Motivo: ${reason}`, {void: {ref: n}});
     })) say('Venta anulada. La mercancía volvió al inventario.');
   });
 }
@@ -387,7 +390,7 @@ function renderShifts() {
 const localDay = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function dayReport(d, day) {
   const v = voidedSet(d), names = Object.fromEntries((d.users || []).map(u => [u.id, u.name]));
-  const r = {count: 0, voided: 0, usd: 0, cash: {USD: 0, CUP: 0, EUR: 0}, change: {USD: 0, CUP: 0, EUR: 0}, units: [], sellers: [], voids: 0, shifts: [], ships: [], cost: 0, profit: 0, nocost: 0,
+  const r = {count: 0, voided: 0, usd: 0, cup: 0, cash: {USD: 0, CUP: 0, EUR: 0}, change: {USD: 0, CUP: 0, EUR: 0}, units: [], sellers: [], voids: 0, shifts: [], ships: [], cost: 0, profit: 0, nocost: 0,
     stock: d.products.map(p => ({name: p.name, stock: p.stock}))};
   const units = new Map(), sellers = new Map();
   d.log.forEach((e, n) => {
@@ -397,6 +400,7 @@ function dayReport(d, day) {
     if (v.has(n)) { r.voided++; return; }
     r.count++;
     const usd = saleUSD(e.sale); r.usd += usd;
+    const cr = e.sale.rates && e.sale.rates.CUP, cupv = cr > 0 ? Math.round(usd * cr) : 0; r.cup += cupv;
     let missing = false;
     for (const i of Array.isArray(e.sale.items) ? e.sale.items : []) {
       if (i && Number.isSafeInteger(i.cost) && Number.isSafeInteger(i.price) && Number.isSafeInteger(i.qty)) { r.cost += i.cost * i.qty; r.profit += (i.price - i.cost) * i.qty; }
@@ -406,8 +410,8 @@ function dayReport(d, day) {
     const m = saleCash(e); for (const c of CUR) r.cash[c] += m[c];
     if (e.sale.change && CUR.includes(e.sale.change.currency) && Number.isSafeInteger(e.sale.change.amount)) r.change[e.sale.change.currency] += e.sale.change.amount;
     for (const i of Array.isArray(e.sale.items) ? e.sale.items : []) if (i && Number.isSafeInteger(i.qty)) units.set(String(i.name), (units.get(String(i.name)) || 0) + i.qty);
-    const who = names[e.by] || 'Sin usuario', w = sellers.get(who) || {name: who, count: 0, usd: 0};
-    w.count++; w.usd += usd; sellers.set(who, w);
+    const who = names[e.by] || 'Sin usuario', w = sellers.get(who) || {name: who, count: 0, usd: 0, cup: 0};
+    w.count++; w.usd += usd; w.cup += cupv; sellers.set(who, w);
   });
   r.units = [...units].map(([name, qty]) => ({name, qty})).sort((a, b) => b.qty - a.qty);
   r.sellers = [...sellers.values()].sort((a, b) => b.usd - a.usd);
@@ -419,14 +423,14 @@ function dayReport(d, day) {
 }
 const reportLines = (r, withStock) => [
   `Ventas: ${r.count}${r.voided ? ` (anuladas: ${r.voided})` : ''}`,
-  `Total vendido (equivalente en USD): ${money(r.usd, 'USD')}`,
-  ...(r.cost !== undefined ? [`Costo de lo vendido: ${money(r.cost, 'USD')}`, `Ganancia estimada: ${money(r.profit, 'USD')}`,
+  `Total vendido: ${dualC(r.usd, r.cup)}`,
+  ...(r.cost !== undefined ? [`Costo de lo vendido: ${dual(r.cost)}`, `Ganancia estimada: ${dual(r.profit)}`,
     ...(r.nocost ? [`Atención: ${r.nocost} venta(s) incluyen productos sin costo registrado; esos productos no entran en el cálculo.`] : [])] : []),
   `Efectivo neto recibido: ${cashText(r.cash)}`,
   `Vuelto entregado: ${cashText(r.change)}`,
   `Anulaciones hechas este día: ${r.voids}`,
   ...(r.units.length ? ['Unidades vendidas:', ...r.units.map(u => `  ${u.name}: ${u.qty}`)] : []),
-  ...(r.sellers.length ? ['Por vendedor:', ...r.sellers.map(s => `  ${s.name}: ${s.count} ventas, ${money(s.usd, 'USD')}`)] : []),
+  ...(r.sellers.length ? ['Por vendedor:', ...r.sellers.map(s => `  ${s.name}: ${s.count} ventas, ${dualC(s.usd, s.cup)}`)] : []),
   ...(r.shifts.length ? ['Entregas de turno:', ...r.shifts.map(t => '  ' + t)] : []),
   ...(r.ships && r.ships.length ? ['Envíos recibidos:', ...r.ships.map(t => '  ' + t)] : []),
   ...(withStock && r.stock ? ['Existencias al guardar el cierre:', ...r.stock.map(s => `  ${s.name}: ${s.stock}`)] : [])
@@ -443,7 +447,7 @@ function saveClosing(day) {
     if (d.closings.some(c => c.day === day)) throw new Error('Ese día ya está cerrado');
     const report = dayReport(d, day);
     d.closings.push({id: newId(), day, at: new Date().toISOString(), by: me.id, byName: me.name, report});
-    record(d, `Cierre del día ${day}: ${report.count} ventas, ${money(report.usd, 'USD')} equivalentes`);
+    record(d, `Cierre del día ${day}: ${report.count} ventas, ${dualC(report.usd, report.cup)}`);
   }, null, ['admin'])) say('Cierre guardado.');
 }
 function renderCierre() {
@@ -473,7 +477,7 @@ onSubmit('fProd', () => {
   if (commit(d => {
     if (d.products.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
     d.products.push({id: newId(), name, price, stock, ...(cost !== undefined ? {cost} : {})});
-    record(d, `Producto creado: ${name}, ${money(price, 'USD')}${cstr(cost)}, existencia ${stock}`);
+    record(d, `Producto creado: ${name}, ${dual(price)}${cstr(cost)}, existencia ${stock}`);
   })) { $('fProd').reset(); say('Producto guardado.'); }
 });
 
@@ -517,7 +521,7 @@ function payState() {
 const otherCur = (ps, usdCents) => CUR.filter(c => c !== 'USD' && ps.rates[c]).map(c => money(Math.round(usdCents * ps.rates[c]), c));
 function renderPay() {
   const ps = payState();
-  $('total').textContent = 'Total: ' + money(ps.T, 'USD');
+  $('total').textContent = 'Total: ' + dual(ps.T);
   $('eq').textContent = ps.T && db.rates.CUP && db.rates.EUR ? '= ' + otherCur(ps, ps.T).join(' · ') : (ps.T ? 'Configura las tasas en Ajustes para cobrar en CUP o EUR.' : '');
   let info = '';
   if (ps.error) info = ps.error;
@@ -573,7 +577,7 @@ function renderValue() {
   if (!me || !can('admin', 'fiscal')) { $('invValue').replaceChildren(); return; }
   let local = 0, wh = 0, none = 0;
   for (const p of db.products) { if (Number.isSafeInteger(p.cost)) { local += p.stock * p.cost; wh += (p.wstock || 0) * p.cost; } else none++; }
-  $('invValue').replaceChildren(card(el('b', 'Valor del inventario al costo'), el('div', `En el local: ${money(local, 'USD')}`), el('div', `En el almacén: ${money(wh, 'USD')}`),
+  $('invValue').replaceChildren(card(el('b', 'Valor del inventario al costo'), el('div', `En el local: ${dual(local)}`), el('div', `En el almacén: ${dual(wh)}`),
     ...(none ? [el('div', `${none} producto(s) sin costo no se cuentan.`, 'low')] : [])));
 }
 
@@ -782,4 +786,21 @@ onSubmit('fObs', () => {
 addEventListener('storage', () => { broken = false; db = load(); if (me && !sameSession(db)) logout(); else render(); });
 render();
 if (broken) say('No se pueden leer los datos guardados. No se han borrado.');
+// ---------- Ojito para ver la contraseña ----------
+const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg>';
+function addEyes() {
+  document.querySelectorAll('input[type=password]').forEach(inp => {
+    if (inp.dataset.eye) return;
+    inp.dataset.eye = '1';
+    const wrap = document.createElement('div'); wrap.className = 'pw';
+    inp.parentNode.insertBefore(wrap, inp); wrap.append(inp);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'eye'; b.innerHTML = EYE;
+    b.setAttribute('aria-label', 'Mostrar contraseña');
+    b.onclick = () => { const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.innerHTML = show ? EYE_OFF : EYE; b.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña'); };
+    wrap.append(b);
+  });
+}
+addEyes();
+new MutationObserver(addEyes).observe(document.body, {childList: true, subtree: true});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => say('No se pudo activar el modo sin conexión.'));
