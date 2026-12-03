@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 8 (de prueba): costos y ganancias
+MI INVENTARIO - versión 11 (de prueba): sincronización sin servidor
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
@@ -15,8 +15,7 @@ DATOS
 - La copia no está cifrada.
 
 TODAVÍA NO INCLUYE
-Permisos configurables,
-sincronización,
+Permisos configurables, sincronización automática (la actual es por archivos)
 ni borrado de productos.
 
 TURNOS
@@ -48,3 +47,12 @@ COSTOS Y GANANCIAS
 - Cada venta guarda el costo que tenía el producto en ese momento. Cambiar un costo no altera las ventas anteriores.
 - Las ventas anteriores a esta versión y los productos sin costo no entran en el cálculo de la ganancia; el informe lo avisa.
 - La ganancia es una estimación: no incluye gastos como alquiler, salarios o transporte.
+
+SINCRONIZAR CON OTROS MÓVILES (sin servidor)
+- Ajustes > "Enviar mis datos" crea un archivo con TODO lo de ese móvil y lo comparte (WhatsApp, Bluetooth...).
+- Ajustes > "Recibir datos de otro móvil" une ese archivo con lo que ya hay. No borra nada: se juntan las ventas, movimientos, envíos y turnos de los dos.
+- Móvil nuevo: instala la app, y en la pantalla de entrada elige el archivo que mandó el administrador. Ese móvil queda con sus datos.
+- Regla práctica: todos mandan sus datos al administrador; el administrador junta todo y manda el archivo resultante a todos. Antes de recibir un turno, recibe el archivo de quien entrega.
+- Las existencias se calculan sumando los movimientos de todos, así que dos ventas hechas sin conexión se descuentan las dos.
+- Si se vendió más de lo que había, el stock sale negativo con un aviso. Si dos móviles tenían turno abierto a la vez, el más antiguo se cierra solo con un aviso en el Historial.
+- Un archivo de otra instalación (otros datos, o después de "Borrar todos los datos") se rechaza.

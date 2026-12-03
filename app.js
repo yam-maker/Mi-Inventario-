@@ -3,7 +3,7 @@ const KEY = 'miInventario.v1';
 const $ = id => document.getElementById(id);
 const ROLES = {admin: 'Administrador', cajero: 'Vendedor cajero', almacenero: 'Almacenero', fiscal: 'Fiscalizador'};
 const TABS = {admin: ['venta', 'turnos', 'cierre', 'envios', 'inv', 'hist', 'aj'], cajero: ['venta', 'turnos', 'envios', 'inv', 'hist', 'aj'], almacenero: ['envios', 'inv', 'hist', 'aj'], fiscal: ['turnos', 'cierre', 'envios', 'inv', 'hist', 'aj']};
-const empty = () => ({version: 1, rates: {CUP: null, EUR: null}, products: [], log: []});
+const empty = () => ({version: 1, syncId: newId(), rates: {CUP: null, EUR: null}, products: [], log: []});
 
 // El dinero se guarda en centavos (enteros) para evitar errores de decimales.
 const isInt = (n, min) => Number.isSafeInteger(n) && n >= min;
@@ -36,18 +36,38 @@ const validShipments = s => s === undefined || (Array.isArray(s) && s.every(x =>
 function valid(d) {
   return !!d && validUsers(d.users) && validShifts(d.shifts) && validClosings(d.closings) && validShipments(d.shipments) && !!d && d.version === 1 && !!d.rates && isRate(d.rates.CUP) && isRate(d.rates.EUR) &&
     Array.isArray(d.products) && d.products.every(p => p && typeof p.id === 'string' &&
-      typeof p.name === 'string' && isInt(p.price, 1) && isInt(p.stock, 0) && (p.wstock === undefined || isInt(p.wstock, 0)) && (p.cost === undefined || isInt(p.cost, 0))) &&
+      typeof p.name === 'string' && isInt(p.price, 1) && Number.isSafeInteger(p.stock) && (p.wstock === undefined || Number.isSafeInteger(p.wstock)) && (p.cost === undefined || isInt(p.cost, 0))) &&
     new Set(d.products.map(p => p.id)).size === d.products.length &&
-    Array.isArray(d.log) && d.log.every(e => e && typeof e.date === 'string' && typeof e.text === 'string');
+    (d.syncId === undefined || typeof d.syncId === 'string') &&
+    Array.isArray(d.log) && d.log.every(e => e && typeof e.date === 'string' && typeof e.text === 'string' && (e.id === undefined || typeof e.id === 'string') &&
+      (e.st === undefined || (Array.isArray(e.st) && e.st.every(s => s && typeof s.p === 'string' && (s.l === undefined || Number.isSafeInteger(s.l)) && (s.w === undefined || Number.isSafeInteger(s.w))))));
 }
 
+// Pone al día los datos de versiones anteriores (identificadores y bases de existencias).
+function fnv(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+function migrate(d) {
+  let ch = false;
+  if (!d.syncId) { d.syncId = newId(); ch = true; }
+  const seen = new Map();
+  d.log.forEach(e => { if (e.id) return; const b = 'L' + fnv(`${e.date}|${e.text}|${e.by || ''}`), k = seen.get(b) || 0; seen.set(b, k + 1); e.id = k ? `${b}-${k}` : b; ch = true; });
+  d.log.forEach(e => { for (const k of ['void', 'request']) if (e[k] && e[k].rid === undefined && d.log[e[k].ref]) { e[k].rid = d.log[e[k].ref].id; ch = true; } });
+  for (const p of d.products) {
+    if (p.b === undefined) { p.b = p.stock; p.wb = p.wstock || 0; ch = true; }
+    if (p.mt === undefined) { p.mt = 0; ch = true; }
+  }
+  for (const u of d.users || []) if (u.mt === undefined) { u.mt = 0; ch = true; }
+  for (const s of d.shifts || []) if (s.mt === undefined) { s.mt = Date.parse((s.received && s.received.date) || (s.handover && s.handover.date) || s.start) || 0; ch = true; }
+  for (const s of d.shipments || []) if (s.mt === undefined) { s.mt = Date.parse((s.received && s.received.date) || s.date) || 0; ch = true; }
+  if (d.ratesMt === undefined) { d.ratesMt = 0; ch = true; }
+  return ch;
+}
 let broken = false;
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw === null) return empty();
     const d = JSON.parse(raw);
-    if (valid(d)) return d;
+    if (valid(d)) { if (migrate(d)) { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {} } return d; }
   } catch (e) {}
   broken = true; // no sobrescribir datos que no se pudieron leer
   return empty();
@@ -58,7 +78,7 @@ let me = null; // sesión: hay que entrar cada vez que se abre la app
 const hasUsers = d => !!d.users && d.users.length > 0;
 const sameSession = d => !!me && (d.users || []).some(u => u.id === me.id && u.active && u.role === me.role && u.hash === me.hash);
 const can = (...roles) => !!me && roles.includes(me.role);
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
 async function hashPass(pass, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
@@ -66,7 +86,7 @@ async function hashPass(pass, salt) {
 }
 async function makeUser(name, pass, role) {
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-  return {id: newId(), name, role, active: true, salt, hash: await hashPass(pass, salt)};
+  return {id: newId(), name, role, active: true, salt, hash: await hashPass(pass, salt), mt: Date.now()};
 }
 
 function say(text) { $('msg').textContent = text; $('msg').hidden = false; clearTimeout(say.t); say.t = setTimeout(() => $('msg').hidden = true, 5000); }
@@ -83,12 +103,22 @@ function commit(change, restoring, roles = ['admin']) {
       if (!roles.includes(me.role)) throw new Error('Tu rol no tiene permiso');
     }
     if (change) change(next);
+    delete next._st;
     localStorage.setItem(KEY, JSON.stringify(next));
     db = next; broken = false;
   } catch (e) { say('No se guardó: ' + e.message); return false; }
   render(); return true;
 }
-const record = (d, text, extra) => d.log.push({date: new Date().toISOString(), text: me ? `${text} · Por: ${me.name}` : text, ...(me ? {by: me.id} : {}), ...extra});
+function record(d, text, extra) {
+  const e = {id: newId(), date: new Date().toISOString(), text: me ? `${text} · Por: ${me.name}` : text, ...(me ? {by: me.id} : {}), ...extra};
+  if (d._st && d._st.length) e.st = d._st;
+  delete d._st; d.log.push(e);
+}
+// Todo cambio de existencias se anota como diferencia en el registro: así se pueden unir los cambios de varios móviles.
+function bump(d, p, l, w) {
+  p.stock += l; if (w) p.wstock = (p.wstock || 0) + w;
+  (d._st = d._st || []).push({p: p.id, ...(l ? {l} : {}), ...(w ? {w} : {})});
+}
 const money = (cents, cur) => (cents / 100).toFixed(2) + ' ' + cur;
 const dualC = (usd, cup) => Number.isSafeInteger(cup) && cup > 0 ? `${money(cup, 'CUP')} (≈ ${money(usd, 'USD')})` : money(usd, 'USD');
 const dual = (usd, rc = db && db.rates && db.rates.CUP) => rc > 0 ? dualC(usd, Math.round(usd * rc)) : money(usd, 'USD');
@@ -108,8 +138,8 @@ function render() {
     if (db.products.some(p => p.id === old)) s.value = old;
   }
   $('list').replaceChildren(...db.products.map(p => card(el('b', p.name), el('div', dual(p.price)),
-    el('div', `En el local: ${p.stock}${p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
-    ...(can('admin', 'almacenero', 'fiscal') ? [el('div', `Almacén: ${p.wstock || 0}`, 'muted')] : []),
+    el('div', `En el local: ${p.stock}${p.stock < 0 ? ' · ⚠ revisar: salió más de lo que había' : p.stock <= 5 ? ' · poca existencia' : ''}`, p.stock <= 5 ? 'low' : 'muted'),
+    ...(can('admin', 'almacenero', 'fiscal') ? [el('div', `Almacén: ${p.wstock || 0}${(p.wstock || 0) < 0 ? ' · ⚠ revisar' : ''}`, (p.wstock || 0) < 0 ? 'low' : 'muted')] : []),
     ...(can('admin', 'fiscal') ? [el('div', p.cost === undefined ? 'Costo: sin registrar' : `Costo: ${dual(p.cost)} · Ganancia por unidad: ${signedD(p.price - p.cost)}`, p.cost === undefined ? 'low' : 'muted')] : []),
     ...(can('admin') ? [button('Editar', c => editForm(c, p))] : []))));
   if (!db.products.length) $('list').append(el('p', 'Aún no hay productos. Añade el primero arriba.', 'muted'));
@@ -136,7 +166,7 @@ function render() {
   renderCierre();
   renderTest();
   renderShip();
-  renderValue();
+  renderValue(); showSync();
   $('rCUP').value = db.rates.CUP ?? ''; $('rEUR').value = db.rates.EUR ?? '';
 }
 
@@ -188,7 +218,7 @@ function editForm(box, old) {
       const p = find(d, old.id);
       if (p.name !== old.name || p.price !== old.price || p.cost !== old.cost) throw new Error('El producto cambió. Vuelve a abrir la app');
       if (d.products.some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
-      p.name = name; p.price = price; if (cost === undefined) delete p.cost; else p.cost = cost;
+      p.name = name; p.price = price; p.mt = Date.now(); if (cost === undefined) delete p.cost; else p.cost = cost;
       record(d, `Producto editado: ${old.name}, ${dual(old.price)}${cstr(old.cost)} → ${name}, ${dual(price)}${cstr(cost)}`);
     })) say('Cambios guardados.');
   });
@@ -215,9 +245,9 @@ function voidForm(box, n, date) {
       for (const i of e.sale.items) {
         const p = find(d, i.id);
         if (!isInt(p.stock + i.qty, 0)) throw new Error('Cantidad no válida');
-        p.stock += i.qty;
+        bump(d, p, i.qty, 0);
       }
-      record(d, `Anulación de la venta del ${new Date(date).toLocaleString('es')} (${e.sale.currency === 'USD' ? dual(e.sale.total, e.sale.rates && e.sale.rates.CUP) : money(e.sale.total, e.sale.currency)}). Motivo: ${reason}`, {void: {ref: n}});
+      record(d, `Anulación de la venta del ${new Date(date).toLocaleString('es')} (${e.sale.currency === 'USD' ? dual(e.sale.total, e.sale.rates && e.sale.rates.CUP) : money(e.sale.total, e.sale.currency)}). Motivo: ${reason}`, {void: {ref: n, rid: e.id}, once: 'void:' + e.id});
     })) say('Venta anulada. La mercancía volvió al inventario.');
   });
 }
@@ -229,7 +259,7 @@ function requestForm(box, n, date) {
       const e = d.log[n];
       if (!e || !e.sale || e.date !== date || e.by !== me.id) throw new Error('No se encontró tu venta');
       if (isVoided(d, n) || d.log.some(x => x.request && x.request.ref === n)) throw new Error('Ya fue solicitada o anulada');
-      record(d, `Solicitud de anulación de la venta del ${new Date(date).toLocaleString('es')}. Motivo: ${reason}`, {request: {ref: n, reason}});
+      record(d, `Solicitud de anulación de la venta del ${new Date(date).toLocaleString('es')}. Motivo: ${reason}`, {request: {ref: n, rid: e.id, reason}});
     }, null, ['cajero'])) say('Solicitud guardada. El administrador debe revisarla.');
   });
 }
@@ -252,7 +282,7 @@ function renderAccess() {
   $('lTitle').textContent = setup ? 'Crea el administrador' : 'Entrar';
   $('lHelp').textContent = setup ? 'Usa al menos 6 caracteres y guarda bien la contraseña: no hay forma de recuperarla desde la app.' : '';
   $('lBtn').textContent = setup ? 'Crear y entrar' : 'Entrar';
-  $('lRepeatBox').hidden = !setup; $('rescue').hidden = !broken;
+  $('lRepeatBox').hidden = !setup; $('rescue').hidden = !(broken || setup);
   document.querySelector('nav').style.display = me ? '' : 'none';
   document.querySelectorAll('nav button').forEach(b => b.hidden = !me || !TABS[me.role].includes(b.dataset.t));
   $('fProd').hidden = !can('admin'); $('fMove').hidden = !can('admin');
@@ -275,7 +305,7 @@ function renderAccess() {
   }));
 }
 function changeUser(id, change, what) {
-  if (commit(d => { const u = d.users.find(x => x.id === id); if (!u || u.id === me.id) throw new Error('No permitido'); change(u); record(d, `Usuario ${u.name}: ${what}`); })) say('Usuario actualizado.');
+  if (commit(d => { const u = d.users.find(x => x.id === id); if (!u || u.id === me.id) throw new Error('No permitido'); change(u); u.mt = Date.now(); record(d, `Usuario ${u.name}: ${what}`); })) say('Usuario actualizado.');
 }
 
 // ---------- Turnos ----------
@@ -313,7 +343,7 @@ function startForm(box) {
     if (commit(d => {
       if (shifts(d).some(s => s.status !== 'closed')) throw new Error('Ya hay un turno activo');
       d.shifts = shifts(d);
-      d.shifts.push({id: newId(), seller: me.id, name: me.name, start: new Date().toISOString(), status: 'open', opening});
+      d.shifts.push({id: newId(), seller: me.id, name: me.name, start: new Date().toISOString(), status: 'open', opening, mt: Date.now()});
       record(d, `Turno iniciado. Efectivo inicial: ${cashText(opening)}`);
     }, null, ['admin', 'cajero'])) say('Turno iniciado.');
   });
@@ -333,7 +363,7 @@ function handoverForm(box, sh) {
       if (d.products.length !== ids.length) throw new Error('Cambió la lista de productos. Cuenta otra vez');
       const stock = ids.map((id, i) => { const p = find(d, id); return {id, name: p.name, counted: counts[i], system: p.stock}; });
       const expected = expectedCash(d, s);
-      s.status = 'handover';
+      s.status = 'handover'; s.mt = Date.now();
       s.handover = {date: new Date().toISOString(), by: me.id, byName: me.name, counted, expected, stock, note};
       record(d, `Entrega del turno de ${s.name}. Efectivo contado: ${cashText(counted)}. Diferencia de efectivo: ${diffText(diffCash(counted, expected))}. Mercancía: ${stockDiffText(stock)}${note ? '. Nota: ' + note : ''}`);
     }, null, ['admin', 'cajero'])) say('Turno entregado. Otra persona debe recibirlo.');
@@ -350,8 +380,8 @@ function receiveForm(box, sh) {
       if (s.handover.by === me.id || s.seller === me.id) throw new Error('No puedes recibir tu propia entrega');
       const now = new Date().toISOString();
       s.received = {date: now, by: me.id, byName: me.name, counted, note};
-      s.status = 'closed'; s.end = now;
-      d.shifts.push({id: newId(), seller: me.id, name: me.name, start: now, status: 'open', opening: counted});
+      s.status = 'closed'; s.end = now; s.mt = Date.now();
+      d.shifts.push({id: newId(), seller: me.id, name: me.name, start: now, status: 'open', opening: counted, mt: Date.now()});
       record(d, `Turno de ${s.name} recibido por ${me.name}. Efectivo recibido: ${cashText(counted)}. Diferencia con lo entregado: ${diffText(diffCash(counted, s.handover.counted))}${note ? '. Nota: ' + note : ''}`);
     }, null, ['admin', 'cajero'])) say('Turno recibido. Ya puedes vender.');
   });
@@ -363,7 +393,7 @@ function cancelHandover(sh) {
     const s = shifts(d).find(x => x.id === sh.id);
     if (!s || s.status !== 'handover') throw new Error('No hay una entrega pendiente');
     if (s.handover.by !== me.id && me.role !== 'admin') throw new Error('Solo quien entregó puede cancelarla');
-    s.status = 'open'; delete s.handover;
+    s.status = 'open'; s.mt = Date.now(); delete s.handover;
     record(d, `Entrega cancelada: el turno de ${s.name} sigue abierto`);
   }, null, ['admin', 'cajero'])) say('Entrega cancelada.');
 }
@@ -499,7 +529,8 @@ onSubmit('fProd', () => {
   if (!name || !isInt(price, 1) || !isInt(stock, 0) || (cost !== undefined && !isInt(cost, 0))) return say('Revisa los datos del producto.');
   if (commit(d => {
     if (d.products.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new Error('Ya existe un producto con ese nombre');
-    d.products.push({id: newId(), name, price, stock, ...(cost !== undefined ? {cost} : {})});
+    const np = {id: newId(), name, price, stock: 0, wstock: 0, b: 0, wb: 0, mt: Date.now(), ...(cost !== undefined ? {cost} : {})};
+    d.products.push(np); bump(d, np, stock, 0);
     record(d, `Producto creado: ${name}, ${dual(price)}${cstr(cost)}, existencia ${stock}`);
   })) { $('fProd').reset(); $('pCur').value = cur; say('Producto guardado.'); }
 });
@@ -511,7 +542,7 @@ onSubmit('fMove', () => {
     const p = find(d, id), stock = p.stock + sign * qty;
     if (!isInt(stock, 0)) throw new Error('No hay existencia suficiente');
     if (me.role === 'almacenero' && sign !== 1) throw new Error('Tu rol solo registra entradas');
-    p.stock = stock; record(d, `${sign > 0 ? 'Entrada' : 'Salida'}: ${qty} × ${p.name}. Motivo: ${note}`);
+    bump(d, p, sign * qty, 0); record(d, `${sign > 0 ? 'Entrada' : 'Salida'}: ${qty} × ${p.name}. Motivo: ${note}`);
   }, null, ['admin'])) { $('fMove').reset(); say('Movimiento registrado.'); }
 });
 
@@ -576,7 +607,7 @@ $('sell').onclick = () => {
       const p = find(d, i.id);
       if (p.price !== i.price) throw new Error(`Cambió el precio de ${p.name}. Quítalo y añádelo otra vez`);
       if (i.qty > p.stock) throw new Error(`No hay suficiente ${p.name}`);
-      p.stock -= i.qty; items.push({...i, cost: Number.isSafeInteger(p.cost) ? p.cost : null});
+      bump(d, p, -i.qty, 0); items.push({...i, cost: Number.isSafeInteger(p.cost) ? p.cost : null});
     }
     const total = totalUSD();
     record(d, `Venta: ${cart.map(i => `${i.qty} × ${i.name}`).join(', ')}. Total ${money(total, 'USD')}. Cobrado: ${ps.pays.map(p => money(p.amount, p.currency)).join(' + ')}` +
@@ -592,7 +623,7 @@ $('sell').onclick = () => {
 onSubmit('fRate', () => {
   const CUP = Number($('rCUP').value), EUR = Number($('rEUR').value);
   if (!(CUP > 0 && EUR > 0)) return say('Las tasas deben ser mayores que cero.');
-  if (commit(d => { d.rates = {CUP, EUR}; record(d, `Tasas por 1 USD: ${CUP} CUP, ${EUR} EUR`); })) say('Tasas guardadas.');
+  if (commit(d => { d.rates = {CUP, EUR}; d.ratesMt = Date.now(); record(d, `Tasas por 1 USD: ${CUP} CUP, ${EUR} EUR`); })) say('Tasas guardadas.');
 });
 
 // ---------- Valor del inventario (solo administrador y fiscalizador) ----------
@@ -616,7 +647,7 @@ onSubmit('fWIn', () => {
     const p = find(d, id), w = (p.wstock || 0) + sign * qty;
     if (sign < 0 && me.role !== 'admin') throw new Error('Solo el administrador registra salidas');
     if (!isInt(w, 0)) throw new Error('No hay existencia suficiente en el almacén');
-    p.wstock = w; record(d, `Almacén: ${sign > 0 ? 'entrada' : 'salida'} de ${qty} × ${p.name}. Motivo: ${note}`);
+    bump(d, p, 0, sign * qty); record(d, `Almacén: ${sign > 0 ? 'entrada' : 'salida'} de ${qty} × ${p.name}. Motivo: ${note}`);
   }, null, ['admin', 'almacenero'])) { $('fWIn').reset(); say('Movimiento del almacén registrado.'); }
 });
 
@@ -632,11 +663,11 @@ function shipForm(box) {
         if (qtys[i] <= 0) return;
         const p = find(d, p0.id);
         if (qtys[i] > (p.wstock || 0)) throw new Error(`No hay suficiente ${p.name} en el almacén`);
-        p.wstock = (p.wstock || 0) - qtys[i]; items.push({id: p.id, name: p.name, qty: qtys[i]});
+        bump(d, p, 0, -qtys[i]); items.push({id: p.id, name: p.name, qty: qtys[i]});
       });
       d.shipments = shipments(d);
       const no = d.shipments.length + 1;
-      d.shipments.push({id: newId(), no, date: new Date().toISOString(), by: me.id, byName: me.name, status: 'transit', items, note});
+      d.shipments.push({id: newId(), no, date: new Date().toISOString(), by: me.id, byName: me.name, status: 'transit', items, note, mt: Date.now()});
       record(d, `Envío nº ${no} preparado: ${items.map(i => `${i.qty} × ${i.name}`).join(', ')}${note ? '. Nota: ' + note : ''}`);
     }, null, ['admin', 'almacenero'])) say('Envío preparado. Quien lo reciba en el local debe confirmarlo.');
   });
@@ -652,9 +683,9 @@ function recvShipForm(box, sh) {
       if (!s || s.status !== 'transit') throw new Error('Ese envío ya no está en camino');
       if (s.by === me.id) throw new Error('No puedes recibir un envío que preparaste tú');
       const items = s.items.map((it, i) => ({id: it.id, name: it.name, sent: it.qty, got: counts[i]}));
-      for (const it of items) { const p = find(d, it.id); if (!isInt(p.stock + it.got, 0)) throw new Error('Cantidad no válida'); p.stock += it.got; }
-      s.status = 'received'; s.received = {date: new Date().toISOString(), by: me.id, byName: me.name, items, note};
-      record(d, `Envío nº ${s.no} recibido por ${me.name}: ${items.map(i => `${i.got} × ${i.name}`).join(', ')}. Diferencias: ${shipDiff(items)}${note ? '. Nota: ' + note : ''}`);
+      for (const it of items) { const p = find(d, it.id); if (!isInt(p.stock + it.got, 0)) throw new Error('Cantidad no válida'); bump(d, p, it.got, 0); }
+      s.mt = Date.now(); s.status = 'received'; s.received = {date: new Date().toISOString(), by: me.id, byName: me.name, items, note};
+      record(d, `Envío nº ${s.no} recibido por ${me.name}: ${items.map(i => `${i.got} × ${i.name}`).join(', ')}. Diferencias: ${shipDiff(items)}${note ? '. Nota: ' + note : ''}`, {once: 'shipend:' + s.id});
     }, null, ['admin', 'cajero'])) say('Envío recibido. Las unidades ya están en el local.');
   });
 }
@@ -665,9 +696,9 @@ function cancelShip(sh) {
     const s = shipments(d).find(x => x.id === sh.id);
     if (!s || s.status !== 'transit') throw new Error('Ese envío ya no está en camino');
     if (s.by !== me.id && me.role !== 'admin') throw new Error('Solo quien lo preparó puede cancelarlo');
-    for (const it of s.items) { const p = find(d, it.id); p.wstock = (p.wstock || 0) + it.qty; }
-    s.status = 'cancelled';
-    record(d, `Envío nº ${s.no} cancelado. Las unidades volvieron al almacén`);
+    for (const it of s.items) { const p = find(d, it.id); bump(d, p, 0, it.qty); }
+    s.status = 'cancelled'; s.mt = Date.now();
+    record(d, `Envío nº ${s.no} cancelado. Las unidades volvieron al almacén`, {once: 'shipend:' + s.id});
   }, null, ['admin', 'almacenero'])) say('Envío cancelado.');
 }
 
@@ -715,8 +746,11 @@ $('loadTest').onclick = async () => {
       if (d.products.length || shifts(d).length || d.log.some(e => e.sale)) throw new Error('Ya hay datos');
       for (const u of users) if (d.users.some(x => x.name.toLowerCase() === u.name.toLowerCase())) throw new Error(`Ya existe el usuario ${u.name}`);
       d.users.push(...users);
-      if (d.rates.CUP === null && d.rates.EUR === null) d.rates = {CUP: 100, EUR: 0.9};
-      d.products.push({id: newId(), name: 'PRUEBA A', price: 250, stock: 20, wstock: 30, cost: 150}, {id: newId(), name: 'PRUEBA B', price: 100, stock: 20, wstock: 30, cost: 60});
+      if (d.rates.CUP === null && d.rates.EUR === null) { d.rates = {CUP: 100, EUR: 0.9}; d.ratesMt = Date.now(); }
+      for (const [name, price, cost] of [['PRUEBA A', 250, 150], ['PRUEBA B', 100, 60]]) {
+        const np = {id: newId(), name, price, stock: 0, wstock: 0, b: 0, wb: 0, mt: Date.now(), cost};
+        d.products.push(np); bump(d, np, 20, 30);
+      }
       d.testData = true;
       record(d, 'Datos de prueba cargados (usuarios caja1, caja2, alma y fisca con la contraseña prueba123)');
     })) say('Datos de prueba cargados. Los usuarios de prueba usan la contraseña prueba123.');
@@ -746,13 +780,120 @@ $('exp').onclick = () => {
   a.download = 'copia-inventario-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json';
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-$('imp').onchange = $('imp2').onchange = async event => {
+// ---------- Sincronización sin servidor ----------
+// Cada móvil guarda todo. Un paquete es una copia completa; al recibirlo se UNE con lo local:
+// el registro se une por identificador, las existencias se recalculan sumando diferencias,
+// y los demás datos (productos, usuarios, tasas, turnos, envíos) se quedan con la versión más reciente.
+const SYNC_KIND = 'mi-inventario-sync';
+const ALL_ROLES = Object.keys(ROLES);
+const jstr = x => JSON.stringify(x);
+const newer = (x, y, mt) => { const a = mt(x) || 0, b = mt(y) || 0; if (a !== b) return a > b ? x : y; return jstr(x) >= jstr(y) ? x : y; };
+function unionBy(A, B, key, mt) { const m = new Map(); for (const x of [...A, ...B]) { const k = key(x), o = m.get(k); m.set(k, o ? newer(o, x, mt) : x); } return [...m.values()]; }
+const byStart = (x, y) => (x.start < y.start ? -1 : x.start > y.start ? 1 : x.id < y.id ? -1 : 1);
+function mergeDbs(a, b) {
+  const A = structuredClone(a), B = structuredClone(b), out = {version: 1, syncId: A.syncId};
+  const rp = newer({r: A.rates, mt: A.ratesMt}, {r: B.rates, mt: B.ratesMt}, x => x.mt);
+  out.rates = rp.r; out.ratesMt = rp.mt || 0;
+  if (A.users || B.users) out.users = unionBy(A.users || [], B.users || [], u => u.id, u => u.mt);
+  if (A.testData || B.testData) out.testData = true;
+  const logs = unionBy(A.log, B.log, e => e.id, () => 0);
+  if (A.shifts || B.shifts) {
+    const sh = unionBy(A.shifts || [], B.shifts || [], s => s.id, s => s.mt).sort(byStart);
+    const act = sh.filter(s => s.status !== 'closed').sort(byStart), keep = act[act.length - 1];
+    for (const s of act) if (s !== keep) {
+      s.status = 'closed'; s.conflict = true; s.end = s.end || s.start; s.mt = (s.mt || 0) + 1;
+      if (!logs.some(e => e.id === 'conf-' + s.id)) logs.push({id: 'conf-' + s.id, date: s.start, conflict: true,
+        text: `Aviso de sincronización: el turno de ${s.name} (inicio ${new Date(s.start).toLocaleString('es')}) se cerró automáticamente porque otro móvil tenía otro turno activo. Revisa su efectivo y su mercancía.`});
+    }
+    out.shifts = sh;
+  }
+  if (A.shipments || B.shipments) out.shipments = unionBy(A.shipments || [], B.shipments || [], s => s.id, s => s.mt).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.id < y.id ? -1 : 1));
+  if (A.closings || B.closings) out.closings = unionBy(A.closings || [], B.closings || [], c => c.day, c => -Date.parse(c.at)).sort((x, y) => (x.day < y.day ? -1 : 1));
+  logs.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.id < y.id ? -1 : 1));
+  for (let pass = 0; pass < logs.length; pass++) { // una anulación o solicitud va después de su venta
+    const idx = new Map(logs.map((e, i) => [e.id, i])); let moved = false;
+    for (let i = 0; i < logs.length; i++) {
+      const e = logs[i], r = (e.void && e.void.rid) || (e.request && e.request.rid), t = r === undefined ? undefined : idx.get(r);
+      if (t !== undefined && t > i) { logs.splice(i, 1); logs.splice(t, 0, e); moved = true; break; }
+    }
+    if (!moved) break;
+  }
+  const idx = new Map(logs.map((e, i) => [e.id, i]));
+  for (const e of logs) for (const k of ['void', 'request']) if (e[k] && idx.has(e[k].rid)) e[k].ref = idx.get(e[k].rid);
+  out.log = logs;
+  const acc = new Map(), seen = new Set();
+  for (const e of logs) {
+    if (!e.st) continue;
+    if (e.once) { if (seen.has(e.once)) continue; seen.add(e.once); }
+    for (const s of e.st) { const o = acc.get(s.p) || {l: 0, w: 0}; o.l += s.l || 0; o.w += s.w || 0; acc.set(s.p, o); }
+  }
+  out.products = unionBy(A.products, B.products, p => p.id, p => p.mt).map(p => { const o = acc.get(p.id) || {l: 0, w: 0}; return {...p, stock: (p.b || 0) + o.l, wstock: (p.wb || 0) + o.w}; });
+  return out;
+}
+function importSync(text) {
+  let pkg; try { pkg = JSON.parse(text); } catch (e) { throw new Error('El archivo no se puede leer.'); }
+  if (!pkg || pkg.kind !== SYNC_KIND || !valid(pkg.db)) throw new Error('Ese archivo no es un paquete de sincronización válido.');
+  const inc = structuredClone(pkg.db); migrate(inc);
+  if (broken) throw new Error('Los datos de este móvil no se pueden leer. Restaura una copia primero.');
+  const local = load();
+  if (!hasUsers(local) && !local.products.length && !local.log.length) { // móvil nuevo: adopta los datos recibidos
+    if (!hasUsers(inc)) throw new Error('El paquete no tiene usuarios.');
+    if (!commit(null, inc, ALL_ROLES)) return;
+    markSync('in'); logout(); say('Datos recibidos. Entra con tu usuario y contraseña.'); return;
+  }
+  if (!me) throw new Error('Entra con tu usuario primero.');
+  if (local.syncId !== inc.syncId) throw new Error('Este paquete viene de otra instalación (otros datos). No se puede unir con los de este móvil.');
+  const merged = mergeDbs(local, inc);
+  if (!valid(merged)) throw new Error('No se pudo unir: los datos no son compatibles.');
+  const before = new Set(local.log.map(e => e.id)), added = merged.log.filter(e => !before.has(e.id));
+  if (!commit(null, merged, ALL_ROLES)) return;
+  markSync('in');
+  if (!sameSession(db)) { logout(); say('Datos unidos. Tu usuario cambió: entra otra vez.'); return; }
+  const neg = merged.products.some(p => p.stock < 0 || (p.wstock || 0) < 0), conf = added.some(e => e.conflict);
+  say(added.length ? `Datos unidos: ${added.length} registro(s) nuevo(s), ${added.filter(e => e.sale).length} venta(s).` : 'No había nada nuevo en ese paquete.')
+  if (neg || conf) say($('msg').textContent + (conf ? ' Atención: hubo turnos en conflicto (mira el Historial).' : '') + (neg ? ' Atención: hay existencias negativas, revisa el Stock.' : ''));
+}
+function markSync(k) {
+  try { const o = JSON.parse(localStorage.getItem('miInventario.sync') || '{}'); o[k] = new Date().toISOString(); localStorage.setItem('miInventario.sync', JSON.stringify(o)); } catch (e) {}
+  showSync();
+}
+function showSync() {
+  let o = {}; try { o = JSON.parse(localStorage.getItem('miInventario.sync') || '{}'); } catch (e) {}
+  const t = k => (o[k] ? new Date(o[k]).toLocaleString('es') : 'nunca');
+  $('syncInfo').textContent = `Último envío: ${t('out')} · Última recepción: ${t('in')}`;
+}
+function packageText() { return jstr({kind: SYNC_KIND, v: 1, at: new Date().toISOString(), by: me.name, db: load()}); }
+const stamp = () => new Date().toISOString().slice(0, 19).replace(/:/g, '-');
+function saveBlob(name, text, type) {
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function syncReady() { if (broken) { say('No se pueden leer los datos guardados.'); return false; } if (!sameSession(load())) { logout(); return false; } return true; }
+$('syncSend').onclick = async () => {
+  if (!syncReady()) return;
+  const text = packageText(), name = `datos-inventario-${stamp()}.json`;
+  let file; try { file = new File([text], name, {type: 'application/json'}); } catch (e) {}
+  if (file && navigator.canShare && navigator.canShare({files: [file]})) {
+    try { await navigator.share({files: [file], title: 'Datos del inventario'}); markSync('out'); say('Datos enviados.'); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  saveBlob(name, text, 'application/json'); markSync('out'); say('Se guardó el archivo. Envíalo por WhatsApp u otra vía.');
+};
+$('syncSave').onclick = () => {
+  if (!syncReady()) return;
+  saveBlob(`datos-inventario-${stamp()}.json`, packageText(), 'application/json'); markSync('out'); say('Archivo guardado en este móvil.');
+};
+$('imp').onchange = $('imp2').onchange = $('syncIn').onchange = async event => {
   const input = event.target, file = input.files[0]; if (!file) return;
   try {
-    const data = JSON.parse(await file.text());
-    if (!valid(data)) throw new Error();
-    if (confirm('Esto reemplazará TODOS los datos actuales. ¿Continuar?') && commit(null, data)) { logout(); say('Copia restaurada. Entra con un usuario de esa copia.'); }
-  } catch (e) { say('El archivo no es una copia válida.'); }
+    const text = await file.text();
+    let data; try { data = JSON.parse(text); } catch (e) { throw new Error('El archivo no es válido.'); }
+    if (data && data.kind === SYNC_KIND) importSync(text);
+    else if (input.id === 'syncIn') throw new Error('Ese archivo es una copia de seguridad, no un paquete de sincronización.');
+    else {
+      if (!valid(data)) throw new Error('El archivo no es una copia válida.');
+      if (confirm('Esto reemplazará TODOS los datos actuales. ¿Continuar?') && commit(null, data)) { logout(); say('Copia restaurada. Entra con un usuario de esa copia.'); }
+    }
+  } catch (e) { say(e.message || 'El archivo no es una copia válida.'); }
   input.value = '';
 };
 

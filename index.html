@@ -34,7 +34,7 @@ section{display:none}section.on{display:block}
 <form id="fLogin" class="card"><p id="lHelp" class="muted"></p><label>Usuario<input id="lUser" required maxlength="30" autocapitalize="none" autocomplete="username"></label>
 <label>Contraseña<input id="lPass" type="password" required autocomplete="off"></label>
 <label id="lRepeatBox">Repite la contraseña<input id="lPass2" type="password" autocomplete="off"></label><button id="lBtn">Entrar</button></form>
-<div id="rescue" class="card" hidden><label>Restaurar una copia<input id="imp2" type="file" accept=".json,application/json" style="padding:10px"></label></div></section>
+<div id="rescue" class="card" hidden><p class="muted">¿Es un móvil nuevo? Recibe aquí el archivo de datos que te envíe el administrador (Ajustes → Enviar mis datos). También sirve para restaurar una copia de seguridad.</p><label>Elegir archivo<input id="imp2" type="file" accept=".json,application/json" style="padding:10px"></label></div></section>
 <section id="venta"><h1>Nueva venta</h1><p id="noShift" class="low" hidden></p>
 <form id="fCart" class="card"><label>Producto<select id="sProd" required></select></label>
 <label>Cantidad<input id="sQty" type="number" min="1" step="1" value="1" required></label><button>Añadir</button></form>
@@ -67,10 +67,15 @@ section{display:none}section.on{display:block}
 <label>Cantidad<input id="mQty" type="number" min="1" step="1" required></label>
 <label>Motivo<input id="mNote" required maxlength="120"></label><button>Registrar</button></form>
 <div id="invValue"></div><div id="list"></div></section>
-<section id="hist"><h1>Historial <small class="muted">v10</small></h1>
+<section id="hist"><h1>Historial <small class="muted">v11</small></h1>
 <form id="fObs" class="card" hidden><label>Conteo u observación<input id="obs" required maxlength="200"></label><button>Registrar observación</button></form><p class="muted">Los 100 registros más recientes. La copia de seguridad los incluye todos.</p><div id="log"></div></section>
 <section id="aj"><h1>Ajustes</h1>
 <div class="card"><div id="who"></div><button id="logout" class="alt" type="button" style="margin-top:10px">Cerrar sesión</button></div>
+<div class="card" id="syncBox"><h2>Sincronizar con otros móviles</h2>
+<p class="muted">Envía tus datos a otro móvil (por WhatsApp, Bluetooth u otra vía) y recibe los suyos. Al recibir, los cambios de los dos se unen; no se pierde nada.</p>
+<button id="syncSend" type="button">Enviar mis datos</button> <button id="syncSave" class="alt" type="button">Guardar archivo</button>
+<label style="margin-top:16px">Recibir datos de otro móvil<input id="syncIn" type="file" accept=".json,application/json" style="padding:10px"></label>
+<p id="syncInfo" class="muted"></p></div>
 <div id="adminBox"><form id="fUser" class="card"><h2>Nuevo usuario</h2><label>Usuario<input id="uName" required maxlength="30" autocapitalize="none" autocomplete="off"></label>
 <label>Contraseña (mínimo 6)<input id="uPass" type="password" required minlength="6" autocomplete="new-password"></label>
 <label>Rol<select id="uRole"></select></label><button>Crear usuario</button></form><div id="users"></div>
