@@ -264,7 +264,19 @@ function requestForm(box, n, date) {
   });
 }
 
+// ---------- Colores: cada usuario elige los suyos (se guardan en este móvil) ----------
+const THEMEKEY = 'miInventario.theme', THEME_COLORS = {morado: '#12102B', azul: '#0B1F33', naranja: '#121212', claro: '#F4F6FB'};
+function themes() { try { return JSON.parse(localStorage.getItem(THEMEKEY) || '{}'); } catch (e) { return {}; } }
+function applyTheme(name) {
+  if (!THEME_COLORS[name]) name = 'morado';
+  document.documentElement.dataset.theme = name;
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = THEME_COLORS[name];
+  return name;
+}
+function themeFor(user) { const t = themes(); return user ? t[user.id] || 'morado' : t._last || 'morado'; }
 function show(tab) {
+  const name = applyTheme(themeFor(me)); $('themeSel').value = name;
+  if (me) { const t = themes(); if (t._last !== name) { t._last = name; try { localStorage.setItem(THEMEKEY, JSON.stringify(t)); } catch (e) {} } }
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
   document.querySelectorAll('nav button').forEach(x => x.dataset.t === tab ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'));
   scrollTo(0, 0);
@@ -833,6 +845,12 @@ function renderHelp(tab) {
   box.children[1].style.height = '8px';
   sec.querySelector('h1').after(box);
 }
+$('themeSel').onchange = () => {
+  if (!me) return;
+  const t = themes(), name = applyTheme($('themeSel').value); t[me.id] = name; t._last = name;
+  try { localStorage.setItem(THEMEKEY, JSON.stringify(t)); } catch (e) {}
+};
+applyTheme(themeFor(null));
 $('helpReset').onclick = () => { if (!me) return; const o = helpSeen(); delete o[me.id]; helpSave(o); say('Las ayudas se mostrarán otra vez, abiertas, la próxima vez que abras cada pantalla.'); };
 
 // ---------- Sincronización sin servidor ----------

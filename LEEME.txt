@@ -1,4 +1,4 @@
-MI INVENTARIO - versión 12 (de prueba): ayudas de primera vez
+MI INVENTARIO - versión 13 (de prueba): colores a elegir
 
 Archivos: index.html, app.js, sw.js, manifest.json, icon-192.png, icon-512.png.
 Deben estar juntos, en la misma carpeta.
