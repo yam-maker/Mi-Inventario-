@@ -274,7 +274,16 @@ function applyTheme(name) {
   return name;
 }
 function themeFor(user) { const t = themes(); return user ? t[user.id] || 'morado' : t._last || 'morado'; }
+function menu(open) {
+  document.querySelector('nav').classList.toggle('open', open);
+  $('scrim').hidden = !open; $('menuBtn').setAttribute('aria-expanded', String(open));
+}
+$('menuBtn').onclick = () => menu(!document.querySelector('nav').classList.contains('open'));
+$('scrim').onclick = () => menu(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false); });
 function show(tab) {
+  menu(false);
+  const tb = document.querySelector(`nav button[data-t="${tab}"]`); $('barTitle').textContent = tb ? tb.textContent : 'Mi Inventario';
   const name = applyTheme(themeFor(me)); $('themeSel').value = name;
   if (me) { const t = themes(); if (t._last !== name) { t._last = name; try { localStorage.setItem(THEMEKEY, JSON.stringify(t)); } catch (e) {} } }
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
@@ -302,6 +311,7 @@ function renderAccess() {
   $('mType').options[1].hidden = $('mType').options[1].disabled = !can('admin');
   if (!can('admin')) $('mType').value = '1';
   $('fObs').hidden = !can('fiscal'); $('adminBox').hidden = !can('admin');
+  $('bar').hidden = !me; $('navWho').textContent = me ? `${me.name} · ${ROLES[me.role]}` : '';
   $('who').textContent = me ? `${me.name} · ${ROLES[me.role]}` : '';
   if (!me) for (const id of ['list', 'log', 'users', 'cart']) $(id).replaceChildren();
   $('users').replaceChildren(...(can('admin') ? (db.users || []) : []).map(u => {

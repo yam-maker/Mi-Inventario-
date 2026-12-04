@@ -13,7 +13,7 @@
 [data-theme=claro]{--bg:#F4F6FB;--card:#FFFFFF;--text:#14213D;--line:#9AA8C7;--acc:#2F5BFF;--acct:#FFFFFF;--alt:#E3E9F8;--altt:#14213D;--muted:#52607F;--low:#B45309}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
-main{max-width:640px;margin:auto;padding:16px 16px 100px}
+main{max-width:640px;margin:auto;padding:72px 16px 32px}
 h1{font-size:28px;margin:8px 0 16px}h2{font-size:19px}
 .card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:12px;overflow-wrap:anywhere}
 [data-theme=claro] .card{box-shadow:0 1px 4px rgba(20,33,61,.15)}
@@ -24,15 +24,24 @@ button.alt{background:var(--alt);color:var(--altt)}
 .help{border:1px solid var(--line)}.help p{margin:8px 0;font-size:14px;line-height:1.4}.help .hb{min-height:40px;font-size:14px;padding:6px 14px;margin-top:0}.pw{position:relative}.pw input{padding-right:52px}.pw .eye{position:absolute;right:2px;top:5px;width:48px;height:48px;min-height:0;padding:0;background:transparent;color:var(--acc);display:flex;align-items:center;justify-content:center}.pw .eye svg{width:24px;height:24px}
 .row{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .muted{color:var(--muted);font-size:14px}.low{color:var(--low)}
-nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:8px 4px}
-[data-theme=claro] nav{box-shadow:0 -1px 6px rgba(20,33,61,.2)}
-nav button{background:transparent;color:var(--text);font-size:11px;padding:4px 1px;white-space:nowrap}
+#bar{position:fixed;top:0;left:0;right:0;height:56px;display:flex;align-items:center;gap:8px;padding:0 8px;background:var(--card);z-index:3;box-shadow:0 1px 6px rgba(0,0,0,.25)}
+#bar[hidden],#scrim[hidden]{display:none}
+#menuBtn{width:48px;height:48px;min-height:0;padding:0;background:transparent;color:var(--text);display:flex;align-items:center;justify-content:center}
+#menuBtn svg{width:28px;height:28px}
+#barTitle{font-weight:700;font-size:18px}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:4}
+nav{position:fixed;top:0;bottom:0;left:0;width:280px;max-width:84vw;display:flex;flex-direction:column;gap:6px;padding:16px 12px;background:var(--card);z-index:5;transform:translateX(-105%);transition:transform .2s;overflow-y:auto}
+nav.open{transform:none;box-shadow:4px 0 16px rgba(0,0,0,.4)}
+#navWho{padding:8px 6px 14px;font-weight:700;font-size:15px;border-bottom:1px solid var(--line);margin-bottom:8px;overflow-wrap:anywhere}
+nav button{background:transparent;color:var(--text);font-size:17px;text-align:left;padding:12px 14px;min-height:48px}
 nav button[aria-current=page]{background:var(--acc);color:var(--acct)}
 #msg{position:sticky;top:8px;z-index:1;background:#FFE4B5;color:#16133A;border-radius:12px;padding:12px;margin-bottom:8px}
 section{display:none}section.on{display:block}
 </style>
 </head>
 <body>
+<header id="bar" hidden><button id="menuBtn" type="button" aria-label="Abrir el menú" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><span id="barTitle"></span></header>
+<div id="scrim" hidden></div>
 <main>
 <div id="msg" role="status" hidden></div>
 <div id="testBanner" class="card low" hidden>⚠ Hay datos de prueba cargados. Bórralos antes del uso real (Ajustes → Borrar todos los datos).</div>
@@ -73,7 +82,7 @@ section{display:none}section.on{display:block}
 <label>Cantidad<input id="mQty" type="number" min="1" step="1" required></label>
 <label>Motivo<input id="mNote" required maxlength="120"></label><button>Registrar</button></form>
 <div id="invValue"></div><div id="list"></div></section>
-<section id="hist"><h1>Historial <small class="muted">v13</small></h1>
+<section id="hist"><h1>Historial <small class="muted">v14</small></h1>
 <form id="fObs" class="card" hidden><label>Conteo u observación<input id="obs" required maxlength="200"></label><button>Registrar observación</button></form><p class="muted">Los 100 registros más recientes. La copia de seguridad los incluye todos.</p><div id="log"></div></section>
 <section id="aj"><h1>Ajustes</h1>
 <div class="card"><div id="who"></div><button id="logout" class="alt" type="button" style="margin-top:10px">Cerrar sesión</button> <button id="helpReset" class="alt" type="button" style="margin-top:10px">Ver las ayudas otra vez</button></div>
@@ -96,7 +105,7 @@ section{display:none}section.on{display:block}
 <div class="card"><h2>Copia de seguridad</h2><p class="muted">Guárdala también fuera de este teléfono.</p><button id="exp">Descargar copia</button>
 <label style="margin-top:16px">Restaurar desde un archivo<input id="imp" type="file" accept=".json,application/json" style="padding:10px"></label></div></div></section>
 </main>
-<nav><button data-t="venta" aria-current="page">Vender</button><button data-t="turnos">Turnos</button><button data-t="cierre">Cierre</button><button data-t="envios">Envíos</button><button data-t="inv">Stock</button><button data-t="hist">Historial</button><button data-t="aj">Ajustes</button></nav>
+<nav><div id="navWho"></div><button data-t="venta" aria-current="page">Vender</button><button data-t="turnos">Turnos</button><button data-t="cierre">Cierre</button><button data-t="envios">Envíos</button><button data-t="inv">Stock</button><button data-t="hist">Historial</button><button data-t="aj">Ajustes</button></nav>
 <script src="app.js"></script>
 </body>
 </html>
